@@ -7,6 +7,7 @@ key bindings, and wires the on_mount / action_refresh entry points.
 
 import argparse
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -16,6 +17,7 @@ from textual import events, on
 from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.geometry import Size
 from textual.screen import Screen
 from textual.theme import Theme
@@ -227,6 +229,23 @@ def _tab_actions(mixin: type) -> frozenset[str]:
     )
 
 
+def help_rows(bindings: Sequence[Any]) -> list[HelpRow]:
+    """One row per described binding, scoped by the mixin that implements its
+    action, plus the shortcuts that aren't bindings."""
+    container, project = _container_only_actions(), _compose_actions()
+    tabs = {
+        IMAGES: _tab_actions(ImageActionHandler),
+        VOLUMES: _tab_actions(VolumeActionHandler),
+        NETWORKS: _tab_actions(NetworkActionHandler),
+    }
+    rows = [
+        HelpRow(key, description, scope_for(action, container, project, tabs), action)
+        for key, action, description in binding_triples(bindings)
+        if description
+    ]
+    return rows + list(EXTRA_ROWS)
+
+
 @dataclass(frozen=True)
 class ResourceEntry:
     """Everything the app needs to treat one resource type generically.
@@ -360,6 +379,8 @@ class AppContext(Protocol):
     def action_toggle_group(self) -> None: ...
     def _open_container_logs(self, key: str, name: str) -> None: ...
     def _handle_write_result(self, result: CommandResult) -> None: ...
+    def _execute_inspect(self, kind: str, ref: str, name: str) -> Any: ...
+    def _help_rows(self) -> list[HelpRow]: ...
 
     # These are really `textual.app.App` methods. DockSurfApp's real
     # MRO includes both `App` and (fictitiously, TYPE_CHECKING-only) this
@@ -412,7 +433,7 @@ class DockSurfApp(
     _resource_registry: dict[TabID, ResourceEntry]
 
     BINDINGS = [
-        ("?", "help", "Help"),
+        ("?", "help", "This help"),
         ("r", "refresh", "Refresh"),
         ("/", "open_search", "Search"),
         ("q", "quit", "Quit"),
@@ -424,42 +445,42 @@ class DockSurfApp(
         Binding("s", "stop_container", "Stop", show=False),
         Binding("S", "start_container", "Start", show=False),
         Binding("x", "restart_container", "Restart", show=False),
-        Binding("p", "pause_container", "Pause/Unpause", show=False),
+        Binding("p", "pause_container", "Pause / unpause", show=False),
         Binding("K", "kill_container", "Kill", show=False),
-        Binding("e", "exec_container", "Exec", show=False),
-        Binding("E", "exec_custom", "Exec (custom)", show=False),
-        ("i", "inspect", "Inspect"),
-        ("d", "delete", "Delete"),
-        Binding("l", "view_logs", "Full-view logs (toggle)", show=False),
-        Binding("f", "follow_logs", "Follow logs (pause/resume)", show=False),
+        Binding("e", "exec_container", "Open shell", show=False),
+        Binding("E", "exec_custom", "Exec custom command", show=False),
+        ("i", "inspect", "Inspect raw JSON"),
+        ("d", "delete", "Delete row or marked rows"),
+        Binding("l", "view_logs", "Logs", show=False),
+        Binding("f", "follow_logs", "Follow", show=False),
         Binding("c", "clear_logs", "Clear", show=False),
-        Binding("C", "copy_files", "Copy files", show=False),
+        Binding("C", "copy_files", "Copy files in / out", show=False),
         Binding(
             "z",
             "toggle_side",
-            "Hide/show side panels (detail view when compact)",
+            "Hide side panels / show detail",
             show=False,
         ),
         Binding("o", "log_options", "Log options", show=False),
-        Binding("T", "toggle_timestamps", "Toggle timestamps", show=False),
-        Binding("W", "toggle_log_wrap", "Toggle wrap", show=False),
+        Binding("T", "toggle_timestamps", "Timestamps", show=False),
+        Binding("W", "toggle_log_wrap", "Wrap", show=False),
         Binding("n", "next_match", "Next log match", show=False),
         Binding("N", "prev_match", "Prev log match", show=False),
         Binding("g", "log_top", "Jump to log top", show=False),
         Binding("G", "log_bottom", "Jump to log bottom", show=False),
-        Binding("X", "export_logs", "Export logs", show=False),
-        Binding("ctrl+u", "compose_up", "Compose Up", show=False),
-        Binding("ctrl+k", "compose_down", "Compose Down", show=False),
-        Binding("B", "rebuild_service", "Rebuild service", show=False),
-        Binding("t", "container_top", "Container top (processes)", show=False),
-        ("space", "toggle_mark", "Mark / Collapse"),
+        Binding("X", "export_logs", "Export to file", show=False),
+        Binding("ctrl+u", "compose_up", "Compose up", show=False),
+        Binding("ctrl+k", "compose_down", "Compose down", show=False),
+        Binding("B", "rebuild_service", "Rebuild compose service", show=False),
+        Binding("t", "container_top", "Processes (top)", show=False),
+        ("space", "toggle_mark", "Mark row · collapse group"),
         ("w", "system_df", "Disk usage"),
         ("P", "prune", "Prune"),
         Binding("D", "switch_context", "Docker context", show=False),
-        Binding("escape", "clear_marks", "Clear marks / go back", show=False),
+        Binding("escape", "clear_marks", "Clear marks · go back", show=False),
         Binding("Y", "yank", "Copy to clipboard", show=False),
         Binding("O", "open_port", "Open port in browser", show=False),
-        Binding("R", "toggle_secrets", "Reveal/mask secret env vars", show=False),
+        Binding("R", "toggle_secrets", "Reveal masked env", show=False),
         Binding("1", "switch_tab_1", "Containers tab", show=False),
         Binding("2", "switch_tab_2", "Images tab", show=False),
         Binding("3", "switch_tab_3", "Volumes tab", show=False),
@@ -469,13 +490,13 @@ class DockSurfApp(
         # Image / Volume / Network tab actions (Roadmap §5). Tab-scoped: each
         # action guards its tab and notifies a hint elsewhere. show=False keeps
         # the footer uncluttered; all are documented in the `?` help screen.
-        Binding("plus", "new_resource", "New / Pull", show=False),
-        Binding("h", "image_history", "Image layer history", show=False),
+        Binding("plus", "new_resource", "New / pull", show=False),
+        Binding("h", "image_history", "Image history", show=False),
         Binding("y", "tag_image", "Tag image", show=False),
-        Binding("a", "mark_all_dangling", "Mark dangling images", show=False),
-        Binding("b", "volume_size", "Volume size on disk", show=False),
-        Binding("v", "network_connect", "Connect to network", show=False),
-        Binding("m", "network_disconnect", "Disconnect from network", show=False),
+        Binding("a", "mark_all_dangling", "Mark dangling", show=False),
+        Binding("b", "volume_size", "Compute size", show=False),
+        Binding("v", "network_connect", "Connect to a network", show=False),
+        Binding("m", "network_disconnect", "Disconnect from a network", show=False),
         Binding("F", "cycle_chip", "Cycle status filter", show=False),
         Binding("M", "cycle_theme", "Cycle theme", show=True),
         Binding("~", "show_whale", "Whale", show=True),
@@ -926,23 +947,18 @@ class DockSurfApp(
         )
 
     def action_help(self) -> None:
-        self.push_screen(HelpScreen(self._help_rows(), self._view.palette))
+        self.push_screen(
+            HelpScreen(self._help_rows(), self._view.palette, self._active_tab())
+        )
+
+    def _active_tab(self) -> TabID | None:
+        try:
+            return TabID(self.query_one(TabbedContent).active)
+        except (ValueError, NoMatches):
+            return None
 
     def _help_rows(self) -> list[HelpRow]:
-        """One row per described binding, scoped by the mixin that implements
-        its action, plus the shortcuts that aren't bindings."""
-        container, project = _container_only_actions(), _compose_actions()
-        tabs = {
-            IMAGES: _tab_actions(ImageActionHandler),
-            VOLUMES: _tab_actions(VolumeActionHandler),
-            NETWORKS: _tab_actions(NetworkActionHandler),
-        }
-        rows = [
-            HelpRow(key, description, scope_for(action, container, project, tabs))
-            for key, action, description in binding_triples(self.BINDINGS)
-            if description
-        ]
-        return rows + list(EXTRA_ROWS)
+        return help_rows(self.BINDINGS)
 
     def action_show_whale(self) -> None:
         self.push_screen(WhaleScreen())

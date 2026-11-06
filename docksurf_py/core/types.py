@@ -10,19 +10,6 @@ class TabID(StrEnum):
     NETWORKS = "tab-networks"
 
 
-# Prune target keys shared between PruneScreen (widgets.py) and PruneHandler
-# (actions.py) — dismissing PruneScreen with one of these selects the
-# matching `DockerClient.prune_*` method. Also doubles as each target
-# button's ID suffix ("prune-<target>").
-PRUNE_TARGETS: tuple[str, ...] = (
-    "containers",
-    "images",
-    "volumes",
-    "networks",
-    "system",
-)
-
-
 # Palette cycled per service in the aggregated (merged) project log view, so
 # each service's lines are colour-coded like `docker compose logs -f`.
 LOG_SERVICE_COLORS = (

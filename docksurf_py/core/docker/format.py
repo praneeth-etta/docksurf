@@ -3,7 +3,12 @@
 import re
 from datetime import datetime, timezone
 
-from docksurf_py.core.models import DiskUsageEntry, PortBinding, SystemDf
+from docksurf_py.core.models import (
+    BuildCacheEntry,
+    DiskUsageEntry,
+    PortBinding,
+    SystemDf,
+)
 
 # Matches an env var key that looks like it holds a secret. Deliberately a
 # broad substring match. A false positive (e.g. KEYVAULT ,KEYBOARD_LAYOUT)
@@ -206,8 +211,36 @@ def _parse_system_df(raw: dict) -> SystemDf:
         )
     )
 
+    layers = raw.get("LayersSize")
+    disk_bytes = (
+        layers + sum(e.size_bytes for e in entries if e.kind != "Images")
+        if isinstance(layers, int) and layers >= 0
+        else None
+    )
+
     return SystemDf(
         entries=entries,
+        disk_bytes=disk_bytes,
         total_size=sum(e.size_bytes for e in entries),
         total_reclaimable=sum(e.reclaimable_bytes for e in entries),
+        container_sizes={
+            (c.get("Id") or "")[:12]: c.get("SizeRw", 0) or 0
+            for c in containers
+            if c.get("Id")
+        },
+        volume_sizes={
+            v["Name"]: _vsize(v) for v in volumes if v.get("Name") and _vsize(v) >= 0
+        },
+        build_cache=[
+            BuildCacheEntry(
+                id=b.get("ID", "") or "",
+                kind=b.get("Type", "") or "",
+                description=b.get("Description", "") or "",
+                size_bytes=b.get("Size", 0) or 0,
+                in_use=bool(b.get("InUse")),
+                last_used=b.get("LastUsedAt") or "",
+                created=b.get("CreatedAt") or "",
+            )
+            for b in cache
+        ],
     )

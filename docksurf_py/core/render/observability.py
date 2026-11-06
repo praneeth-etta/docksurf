@@ -110,7 +110,9 @@ _DF_LABEL_WIDTH = 14
 _DF_BAR_MIN = 4
 
 
-def render_df_bars(df: SystemDf, p: Palette, width: int) -> RenderableType:
+def render_df_bars(
+    df: SystemDf, p: Palette, width: int, reclaim_word: str = "free-able"
+) -> RenderableType:
     """The volumes tab's disk panel: one row per `docker system df` category
     (label, a bar, `62.4 GB · 41.8 GB free-able`). The bars share one scale,
     the largest category filling the column; the reclaimable part of each is
@@ -120,7 +122,8 @@ def render_df_bars(df: SystemDf, p: Palette, width: int) -> RenderableType:
     if not rows:
         return Text.from_markup(fg(p, "muted", "no disk usage data"))
     values = [
-        f"{format_size(e.size_bytes)} · {format_size(e.reclaimable_bytes)} free-able"
+        f"{format_size(e.size_bytes)} · "
+        f"{format_size(e.reclaimable_bytes)} {reclaim_word}"
         for _, e in rows
     ]
     value_width = max(len(v) for v in values)

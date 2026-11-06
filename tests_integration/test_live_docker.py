@@ -15,12 +15,10 @@ up stragglers with:
     docker volume ls --filter "name=docksurf-it-" -q | xargs -r docker volume rm -f
     docker network ls --filter "name=docksurf-it-" -q | xargs -r docker network rm
 
-Deliberately NOT covered: prune_*. Every prune method acts on the whole
-daemon, not just resources this suite created — running one for real here
-could delete a developer's unrelated stopped containers, dangling images, or
-networks from other work. tests/test_docker.py (mocked) already covers
-their message-formatting and SDK-call-shape logic; that's the right layer
-for them.
+Deliberately NOT covered: prune_build_cache. It clears the whole daemon's
+build cache, not just what this suite created — running it for real here would
+wipe a developer's unrelated cache. tests/test_docker.py (mocked) already
+covers its SDK-call shape; that's the right layer for it.
 """
 
 import os

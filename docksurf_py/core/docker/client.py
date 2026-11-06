@@ -588,82 +588,22 @@ class DockerClient:
             lambda sdk: sdk.containers.get(container_id).kill(), "OK"
         )
 
-    def prune_containers(self) -> CommandResult:
+    def prune_build_cache(self, older_than_hours: int | None = None) -> CommandResult:
+        """Clear the build cache that no build is using (`docker builder prune
+        --all`), optionally only entries unused for `older_than_hours`. The
+        Docker API prunes the cache as a whole, never one entry. Best-effort on
+        daemons without the endpoint: that comes back as a failure result."""
+
         def op(sdk: "docker.DockerClient") -> CommandResult:
-            report = sdk.containers.prune()
-            deleted = report.get("ContainersDeleted") or []
+            filters = {"until": f"{older_than_hours}h"} if older_than_hours else None
+            report = sdk.api.prune_builds(filters=filters, all=True)
+            deleted = report.get("CachesDeleted") or []
             reclaimed = report.get("SpaceReclaimed", 0) or 0
             return CommandResult.success(
-                f"Pruned {len(deleted)} container(s) — "
-                f"reclaimed {format_size(reclaimed)}"
-            )
-
-        return self._run_management_op(op)
-
-    def prune_images(self) -> CommandResult:
-        def op(sdk: "docker.DockerClient") -> CommandResult:
-            report = sdk.images.prune(filters={"dangling": True})
-            deleted = report.get("ImagesDeleted") or []
-            reclaimed = report.get("SpaceReclaimed", 0) or 0
-            return CommandResult.success(
-                f"Pruned {len(deleted)} image(s) — reclaimed {format_size(reclaimed)}"
-            )
-
-        return self._run_management_op(op)
-
-    def prune_volumes(self) -> CommandResult:
-        def op(sdk: "docker.DockerClient") -> CommandResult:
-            report = sdk.volumes.prune()
-            deleted = report.get("VolumesDeleted") or []
-            reclaimed = report.get("SpaceReclaimed", 0) or 0
-            return CommandResult.success(
-                f"Pruned {len(deleted)} volume(s) — reclaimed {format_size(reclaimed)}"
-            )
-
-        return self._run_management_op(op)
-
-    def prune_networks(self) -> CommandResult:
-        def op(sdk: "docker.DockerClient") -> CommandResult:
-            report = sdk.networks.prune()
-            deleted = report.get("NetworksDeleted") or []
-            return CommandResult.success(f"Pruned {len(deleted)} network(s)")
-
-        return self._run_management_op(op)
-
-    def prune_system(self) -> CommandResult:
-        """Sequential system-wide prune: containers, networks, dangling images,
-        then build cache (best-effort — older docker-py/daemons may lack the
-        build-cache prune endpoint).
-
-        Matches `docker system prune` without `--volumes` (the CLI's default):
-        volumes are left untouched since they can hold data the user wants to
-        keep.
-        """
-
-        def op(sdk: "docker.DockerClient") -> CommandResult:
-            total_deleted = 0
-            total_reclaimed = 0
-
-            containers_report = sdk.containers.prune()
-            total_deleted += len(containers_report.get("ContainersDeleted") or [])
-            total_reclaimed += containers_report.get("SpaceReclaimed", 0) or 0
-
-            networks_report = sdk.networks.prune()
-            total_deleted += len(networks_report.get("NetworksDeleted") or [])
-
-            images_report = sdk.images.prune(filters={"dangling": True})
-            total_deleted += len(images_report.get("ImagesDeleted") or [])
-            total_reclaimed += images_report.get("SpaceReclaimed", 0) or 0
-
-            try:
-                build_report = sdk.api.prune_builds()
-                total_reclaimed += build_report.get("SpaceReclaimed", 0) or 0
-            except Exception:
-                logger.debug("Build cache prune unavailable", exc_info=True)
-
-            return CommandResult.success(
-                f"System prune: {total_deleted} item(s) removed — "
-                f"reclaimed {format_size(total_reclaimed)}"
+                f"Pruned {len(deleted)} cache entr(ies) — "
+                f"reclaimed {format_size(reclaimed)}",
+                reclaimed_bytes=reclaimed,
+                removed_count=len(deleted),
             )
 
         return self._run_management_op(op)

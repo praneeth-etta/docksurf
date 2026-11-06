@@ -19,10 +19,25 @@ class CommandResult:
     ok: bool
     message: str
     kind: CommandErrorKind | None = None
+    # Bytes the daemon says an operation freed (prune calls only; 0 otherwise).
+    reclaimed_bytes: int = 0
+    # How many items the daemon says a prune call removed (None: not a prune
+    # call, or the daemon didn't say).
+    removed_count: int | None = None
 
     @classmethod
-    def success(cls, message: str = "OK") -> "CommandResult":
-        return cls(ok=True, message=message)
+    def success(
+        cls,
+        message: str = "OK",
+        reclaimed_bytes: int = 0,
+        removed_count: int | None = None,
+    ) -> "CommandResult":
+        return cls(
+            ok=True,
+            message=message,
+            reclaimed_bytes=reclaimed_bytes,
+            removed_count=removed_count,
+        )
 
     @classmethod
     def failure(
@@ -90,6 +105,9 @@ class Container:
     # only in a full inspect, so the table shows this instead of paying for
     # one — see `docker/fetcher.py`'s `_build_container_from_summary`.
     uptime_hint: str = ""
+    # How long ago it stopped, as Docker words it in the list summary ("5 hours
+    # ago", from `Exited (0) 5 hours ago`); blank while running or never run.
+    exited_hint: str = ""
 
     @property
     def compose_project(self) -> str:
@@ -172,6 +190,8 @@ class Volume:
     mountpoint: str
     used_by: list[str]
     labels: dict[str, str]
+    # RFC3339 `CreatedAt` from the volume list; "" when the daemon omits it.
+    created: str = ""
 
 
 @dataclass(slots=True, frozen=True)
@@ -199,6 +219,7 @@ class Network:
     used_by: list[str]
     endpoints: list[NetworkEndpoint] = field(default_factory=list)
     labels: dict[str, str] = field(default_factory=dict)
+    created: str = ""
 
 
 @dataclass(slots=True)
@@ -266,12 +287,41 @@ class DiskUsageEntry:
 
 
 @dataclass(slots=True, frozen=True)
+class BuildCacheEntry:
+    """One build-cache record from `docker system df -v`'s `BuildCache`.
+
+    `last_used` is an RFC3339 timestamp ("" when never used). The Docker API can
+    only prune the cache as a whole (optionally by age), never one entry, so
+    these are for display and sizing.
+    """
+
+    id: str
+    kind: str
+    description: str
+    size_bytes: int
+    in_use: bool
+    last_used: str = ""
+    created: str = ""
+
+
+@dataclass(slots=True, frozen=True)
 class SystemDf:
     """Parsed `docker system df` result: per-category entries plus totals."""
 
     entries: list[DiskUsageEntry]
     total_size: int
     total_reclaimable: int
+    build_cache: list[BuildCacheEntry] = field(default_factory=list)
+    # Per-container writable-layer size (keyed by the 12-char container id) and
+    # per-volume size, from the same `/system/df` payload. A volume whose size
+    # the daemon hasn't computed (-1) is left out.
+    container_sizes: dict[str, int] = field(default_factory=dict)
+    volume_sizes: dict[str, int] = field(default_factory=dict)
+    # Disk actually in use, counting layers shared between images once (the
+    # payload's `LayersSize` plus containers, volumes and build cache). None
+    # when the daemon didn't report `LayersSize`; `total_size` sums each
+    # image's full size, so it overstates disk whenever images share layers.
+    disk_bytes: int | None = None
 
 
 @dataclass(slots=True, frozen=True)

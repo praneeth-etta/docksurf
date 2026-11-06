@@ -314,25 +314,9 @@ class MockDockerService:
         self.calls.append(("kill_container", container_id))
         return CommandResult.success()
 
-    def prune_containers(self) -> CommandResult:
-        self.calls.append(("prune_containers",))
-        return CommandResult.success("Pruned 0 container(s) — reclaimed 0B")
-
-    def prune_images(self) -> CommandResult:
-        self.calls.append(("prune_images",))
-        return CommandResult.success("Pruned 0 image(s) — reclaimed 0B")
-
-    def prune_volumes(self) -> CommandResult:
-        self.calls.append(("prune_volumes",))
-        return CommandResult.success("Pruned 0 volume(s) — reclaimed 0B")
-
-    def prune_networks(self) -> CommandResult:
-        self.calls.append(("prune_networks",))
-        return CommandResult.success("Pruned 0 network(s)")
-
-    def prune_system(self) -> CommandResult:
-        self.calls.append(("prune_system",))
-        return CommandResult.success("System prune: 0 item(s) removed — reclaimed 0B")
+    def prune_build_cache(self, older_than_hours: int | None = None) -> CommandResult:
+        self.calls.append(("prune_build_cache", older_than_hours))
+        return CommandResult.success("Pruned 0 cache entr(ies) — reclaimed 0B")
 
     def inspect_resource(self, kind: str, ref: str) -> dict | None:
         self.calls.append(("inspect_resource", kind, ref))

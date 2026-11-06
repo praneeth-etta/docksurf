@@ -43,13 +43,12 @@ docker network ls --filter "name=docksurf-it-" -q | xargs -r docker network rm
 docker images --filter "reference=docksurf-it-*" -q | xargs -r docker rmi -f
 ```
 
-**`prune_*` methods are deliberately not tested here.** Every prune method
-(`prune_containers`, `prune_images`, `prune_volumes`, `prune_networks`,
-`prune_system`) acts on the *entire* daemon, not just resources this suite
-created — running one for real would risk deleting a developer's unrelated
-stopped containers, dangling images, or networks from other work. Their
-message-formatting and SDK-call-shape logic is already covered by mocked
-tests in `tests/test_docker.py`; that's the appropriate layer for them.
+**`prune_build_cache` is deliberately not tested here.** It clears the *entire*
+daemon's build cache, not just what this suite created — running it for real
+would wipe a developer's unrelated cache. Its SDK-call shape is covered by
+mocked tests in `tests/test_docker.py`; that's the appropriate layer for it.
+(The Prune screen removes everything else one resource at a time, through the
+same `remove_*` methods this suite already exercises.)
 
 ## Adding a test
 

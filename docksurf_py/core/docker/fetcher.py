@@ -114,6 +114,16 @@ def _parse_uptime_hint(status: str, running: bool) -> str:
     return _UPTIME_SUFFIX_RE.sub("", status[len("Up ") :]).strip()
 
 
+_EXITED_HINT_RE = re.compile(r"^Exited \(\d+\)\s+(.+)$")
+
+
+def _parse_exited_hint(status: str) -> str:
+    """The "5 hours ago" of a summary `Status` like "Exited (0) 5 hours ago"
+    ("" for anything else: running, never started, bare "Dead")."""
+    match = _EXITED_HINT_RE.match(status)
+    return match.group(1).strip() if match else ""
+
+
 def _build_container_from_summary(
     summary: dict, tags_by_image_id: dict[str, list[str]]
 ) -> Container:
@@ -156,6 +166,7 @@ def _build_container_from_summary(
         restart_count=0,
         health_log=[],
         uptime_hint=_parse_uptime_hint(status, running),
+        exited_hint=_parse_exited_hint(status),
     )
 
 
@@ -279,6 +290,7 @@ class DockerResourceFetcher:
                     mountpoint=v.attrs.get("Mountpoint", ""),
                     used_by=[],
                     labels=v.attrs.get("Labels") or {},
+                    created=v.attrs.get("CreatedAt") or "",
                 )
             )
         return volumes
@@ -316,6 +328,7 @@ class DockerResourceFetcher:
                     used_by=[],
                     endpoints=endpoints,
                     labels=n.attrs.get("Labels") or {},
+                    created=n.attrs.get("Created") or "",
                 )
             )
         return networks

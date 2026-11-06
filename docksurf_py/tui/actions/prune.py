@@ -1,111 +1,189 @@
-"""PruneHandler — `docker system prune`-family cleanup."""
+"""PruneHandler — opens the full-screen prune picker and runs what it selects."""
 
 import logging
-from typing import Callable
+import time
 
 from textual import work
 from textual.widgets import TabbedContent
 
-from docksurf_py.core.models import CommandResult, Volume
+from docksurf_py.core.models import DockerSnapshot, SystemDf
+from docksurf_py.core.render.help import PRUNE_ROWS, S_PRUNE
 from docksurf_py.core.render.volumes import ORPHANED_KEY
-from docksurf_py.core.state.ops import Refusal, plan_orphan_prune
+from docksurf_py.core.state.ops import Refusal
+from docksurf_py.core.state.prune import (
+    BUILD_CACHE,
+    CONTAINERS,
+    DANGLING,
+    NETWORKS,
+    TARGETS,
+    UNUSED_IMAGES,
+    VOLUMES,
+    Candidate,
+    PrunePlan,
+    PruneReport,
+    PruneState,
+    build_candidates,
+    plan_prune,
+    reclaimed_between,
+    run_prune,
+)
 from docksurf_py.core.state.tables import RowGroup
 from docksurf_py.core.types import TabID
 from docksurf_py.tui.actions.common import _Base
-from docksurf_py.tui.widgets import ConfirmDialog, PruneScreen
+from docksurf_py.tui.widgets import HelpScreen, PruneScreen
+from docksurf_py.tui.widgets.prune_screen import AGAIN
 
 logger = logging.getLogger(__name__)
 
-# target -> (confirm message, DockerClient method name)
-_PRUNE_SPECS: dict[str, tuple[str, str]] = {
-    "containers": ("Remove all STOPPED containers?", "prune_containers"),
-    "images": ("Remove all dangling (untagged) images?", "prune_images"),
-    "volumes": (
-        "Remove all unused anonymous volumes? Named volumes are kept: to remove "
-        "the orphaned named ones, press P on the ORPHANED row of the Volumes tab.",
-        "prune_volumes",
-    ),
-    "networks": ("Remove all unused networks?", "prune_networks"),
-    "system": (
-        "System prune: removes stopped containers, unused networks, "
-        "dangling images, and build cache where supported. Continue?",
-        "prune_system",
-    ),
+# Inspect kinds (`row_key`'s first element) for the targets that can be inspected.
+_INSPECT_KIND = {
+    CONTAINERS: "container",
+    DANGLING: "image",
+    UNUSED_IMAGES: "image",
+    NETWORKS: "network",
+    VOLUMES: "volume",
 }
 
 
 class PruneHandler(_Base):
-    """`docker system prune`-family cleanup: a target picker, then a confirm
-    dialog, before anything is actually removed — see `PruneScreen`."""
+    """The `P` screen: what could go, what is ticked, then the run. The
+    decisions live in `core.state.prune`; this mixin feeds the screen data (the
+    snapshot at once, `docker system df` as it arrives) and runs the plan on a
+    worker thread."""
 
-    def _orphan_group_in_focus(self) -> RowGroup | None:
-        """The ORPHANED group when `P` means "prune the orphans": the cursor is
-        on its header or on one of its volumes (the `safe to delete` card)."""
+    def _orphan_group_in_focus(self) -> bool:
+        """The cursor is on the Volumes tab's ORPHANED header or one of its
+        volumes: `P` then opens the picker on the volumes target."""
         if self.query_one(TabbedContent).active != TabID.VOLUMES:
-            return None
+            return False
         item = self._get_focused_resource(TabID.VOLUMES)
         if isinstance(item, RowGroup):
-            return item if item.key == ORPHANED_KEY else None
-        if isinstance(item, Volume) and not item.used_by:
-            return next(
-                (
-                    row
-                    for row in self._tables.rows.get(TabID.VOLUMES, [])
-                    if isinstance(row, RowGroup) and row.key == ORPHANED_KEY
-                ),
-                None,
-            )
-        return None
+            return item.key == ORPHANED_KEY
+        return bool(item is not None and not getattr(item, "used_by", True))
 
-    async def _prune_orphans(self, group: RowGroup) -> None:
-        """Delete exactly the volumes the group lists, one by one (not
-        `volumes.prune()`, which skips named volumes): confirm with the count
-        and size first, unless `confirm_prune` is off."""
-        plan = plan_orphan_prune(
-            self.docker, list(group.items), self._details.volume_sizes
-        )
-        if isinstance(plan, Refusal):
-            self.notify(plan.message, severity="warning")
-            return
-        if self.config.confirm_prune:
-            confirmed = await self.push_screen_wait(ConfirmDialog(plan.confirm_message))
-            if not confirmed:
-                logger.debug("Orphan prune cancelled by user")
-                return
-        self._run_bulk(TabID.VOLUMES, "Pruned", plan.jobs)
+    def _prune_candidates(
+        self, snapshot: DockerSnapshot, df: SystemDf | None
+    ) -> dict[str, list[Candidate]]:
+        return build_candidates(snapshot, self._details.volume_sizes, df)
 
     @work
     async def action_prune(self) -> None:
-        orphans = self._orphan_group_in_focus()
-        if orphans is not None:
-            await self._prune_orphans(orphans)
+        if not self.snapshot:
+            self.notify("Nothing loaded yet to prune", severity="warning")
             return
-        target = await self.push_screen_wait(PruneScreen())
-        if target is None:
-            logger.debug("Prune cancelled — no target chosen")
-            return
-
-        confirm_message, method_name = _PRUNE_SPECS[target]
-        if self.config.confirm_prune:
-            confirmed = await self.push_screen_wait(ConfirmDialog(confirm_message))
-            if not confirmed:
-                logger.debug("Prune cancelled by user")
+        initial = VOLUMES if self._orphan_group_in_focus() else TARGETS[0].key
+        while True:
+            result = await self._open_prune_screen(initial)
+            if result != AGAIN:
                 return
+            initial = TARGETS[0].key
 
-        self.notify("Pruning…")
-        self._execute_prune(method_name)
+    async def _open_prune_screen(self, initial: str) -> str | None:
+        snapshot = self.snapshot
+        assert snapshot is not None
+        df = self._details.system_df
+        state = PruneState(
+            self._prune_candidates(snapshot, df),
+            pending=() if df is not None else (BUILD_CACHE,),
+        )
+        screen = PruneScreen(
+            state,
+            self._view.palette,
+            context=self.docker.connection.context,
+            live=self.docker.is_connected,
+            confirm_on=self.config.confirm_prune,
+            df=df,
+            on_run=lambda st: self._start_prune(screen, st),
+            on_inspect=self._inspect_candidate,
+            on_help=self._prune_help,
+            initial_target=initial,
+        )
+        self._load_prune_df(screen)
+        return await self.push_screen_wait(screen)
+
+    # --- Disk figures ---
 
     @work(thread=True)
-    def _execute_prune(self, method_name: str) -> None:
-        method: Callable[[], CommandResult] = getattr(self.docker, method_name)
-        result = method()
-        self.call_from_thread(self._handle_prune_result, result)
+    def _load_prune_df(self, screen: PruneScreen) -> None:
+        df = self.docker.system_df()
+        self.call_from_thread(self._apply_prune_df, screen, df)
 
-    def _handle_prune_result(self, result: CommandResult) -> None:
-        if result.ok:
-            logger.info("%s", result.message)
-            self.notify(result.message)
-            self.start_refresh()
+    def _apply_prune_df(self, screen: PruneScreen, df: SystemDf) -> None:
+        if screen not in self.screen_stack:
+            return
+        fresh = df if df.entries else None
+        if fresh is None:
+            self.notify("Could not compute disk usage", severity="warning")
         else:
-            logger.warning("Prune failed: %s", result.message)
-            self.notify(f"Error: {result.message}", severity="error")
+            self._store_df(fresh)
+        snapshot = self.snapshot
+        if snapshot is not None:
+            screen.update_data(
+                self._prune_candidates(snapshot, fresh or self._details.system_df),
+                (),
+                fresh or self._details.system_df,
+            )
+
+    def _store_df(self, df: SystemDf) -> None:
+        self._details.store_system_df(df, time.monotonic())
+        self._details.set_volume_sizes(
+            {**self._details.volume_sizes, **df.volume_sizes}
+        )
+
+    # --- Running ---
+
+    def _start_prune(self, screen: PruneScreen, state: PruneState) -> None:
+        plan = plan_prune(self.docker, state)
+        if isinstance(plan, Refusal):
+            screen.show_error(plan.message)
+            return
+        self._execute_prune(screen, plan)
+
+    @work(thread=True)
+    def _execute_prune(self, screen: PruneScreen, plan: PrunePlan) -> None:
+        # A fresh reading, not the cached one: that may date from an earlier
+        # `w`, and anything pulled or built since would shrink the figure.
+        reading = self.docker.system_df()
+        before = reading if reading.entries else None
+        report = run_prune(
+            plan,
+            lambda i, n, label: self.call_from_thread(
+                screen.show_progress, i, n, label
+            ),
+        )
+        after = self.docker.system_df()
+        report.actual_bytes = reclaimed_between(before, after)
+        self.call_from_thread(self._finish_prune, screen, report, after)
+
+    def _finish_prune(
+        self, screen: PruneScreen, report: PruneReport, after: SystemDf
+    ) -> None:
+        fresh = after if after.entries else None
+        if fresh is not None:
+            self._store_df(fresh)
+        logger.info(
+            "Prune: %d removed, reclaimed %s bytes (estimated %s)",
+            report.removed,
+            report.reclaimed_bytes,
+            report.estimated_bytes,
+        )
+        if screen in self.screen_stack:
+            screen.show_result(report, fresh)
+        else:
+            self.notify(f"Pruned {report.removed} item(s)")
+        self.start_refresh()
+
+    def _prune_help(self) -> None:
+        """`?` on the Prune screen: the sheet with the prune keys first."""
+        rows = [*self._help_rows(), *PRUNE_ROWS]
+        self.push_screen(HelpScreen(rows, self._view.palette, None, first=S_PRUNE))
+
+    # --- Inspect ---
+
+    def _inspect_candidate(self, c: Candidate) -> None:
+        kind = _INSPECT_KIND.get(c.target)
+        if kind is None:
+            self.notify("Nothing to inspect for the build cache", severity="warning")
+            return
+        ref = c.item.id if kind in ("container", "image") else c.name
+        self._execute_inspect(kind, ref, c.name)

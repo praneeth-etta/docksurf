@@ -26,6 +26,8 @@ from docksurf_py.tui.ids import (
     BTN_CANCEL_ID,
     BTN_CONFIRM_ID,
     LIST_PANEL_ID,
+    PRUNE_PREVIEW_ID,
+    PRUNE_TARGETS_ID,
     SEARCH_BAR_ID,
     SIDE_COLUMN_ID,
     TOP_BAR_ID,
@@ -255,19 +257,142 @@ class ModalTests(unittest.IsolatedAsyncioTestCase):
             await wait_until(lambda: table.has_focus, 2.0)
             self.assertFalse(any(c[0].startswith("prune_") for c in svc.calls))
 
+    async def test_prune_screen_keys_stay_on_the_screen(self) -> None:
+        """Keys the prune screen doesn't own must not reach the app's bindings
+        (`s` would stop a container on the hidden tab), and its own keys tick."""
+        app, svc = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            await pilot.press("P")
+            await wait_until(lambda: _has(app, PruneScreen), 2.0)
+            screen = app.screen_stack[-1]
+            assert isinstance(screen, PruneScreen)
+            await pilot.pause(0.2)
+            await pilot.press("s", "x", "d")
+            await pilot.pause(0.2)
+            self.assertEqual(
+                [
+                    c
+                    for c in svc.calls
+                    if c[0] in ("stop_container", "restart_container")
+                ],
+                [],
+            )
+            self.assertEqual(screen.state.target_state("containers"), "all")
+            await pilot.press("space")  # on the Stopped containers target: untick
+            self.assertEqual(screen.state.target_state("containers"), "none")
+            await pilot.press("S")  # all safe targets
+            self.assertEqual(screen.state.target_state("containers"), "all")
+            await pilot.press("down", "down", "space")  # Unused images
+            self.assertEqual(screen.state.target_state("unused_images"), "all")
+
+    async def test_prune_confirm_then_run_then_close(self) -> None:
+        app, svc = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            await pilot.press("P")
+            await wait_until(lambda: _has(app, PruneScreen), 2.0)
+            await pilot.pause(0.2)
+            await pilot.press("enter")  # asks first
+            await pilot.pause(0.1)
+            await pilot.press("n")
+            await pilot.pause(0.1)
+            self.assertFalse(any(c[0] == "remove_container" for c in svc.calls))
+            await pilot.press("enter", "y")
+            await wait_until(
+                lambda: any(c[0] == "remove_container" for c in svc.calls), 3.0
+            )
+            screen = app.screen_stack[-1]
+            await wait_until(lambda: screen.has_class("-done"), 3.0)
+            await pilot.press("escape")
+            await wait_until(lambda: not _has(app, PruneScreen), 2.0)
+
     async def test_prune_with_confirmation_off_runs_and_exits_cleanly(self) -> None:
-        """Choosing a target in the picker prunes at once (no confirm dialog), and
-        the app can exit straight after: focus events then reach the handler in
-        teardown, which once raised NoMatches / IndexError."""
-        svc = MockDockerService(lambda: EMPTY_SNAPSHOT)
+        """With `confirm_prune` off, enter prunes at once, and the app can exit
+        straight after: focus events then reach the handler in teardown, which
+        once raised NoMatches / IndexError."""
+        svc = MockDockerService(_snapshot)
         app = DockSurfApp(docker=svc, config=Config(confirm_prune=False))
         async with app.run_test(size=(80, 24)) as pilot:
-            await pilot.pause()
-            app.action_prune()
+            await _ready(app, pilot)
+            await pilot.press("P")
             await wait_until(lambda: _has(app, PruneScreen), 2.0)
-            app.screen_stack[-1].dismiss("containers")
-            await wait_until(lambda: ("prune_containers",) in svc.calls, 3.0)
+            await pilot.pause(0.2)
+            await pilot.press("enter")
+            await wait_until(
+                lambda: any(c[0] == "remove_container" for c in svc.calls), 3.0
+            )
             self.assertFalse(_has(app, ConfirmDialog))
+
+    async def test_clicking_a_target_row_never_starts_a_prune(self) -> None:
+        """A DataTable posts RowSelected when the highlighted row is clicked;
+        with `confirm_prune` off that once ran the prune straight away."""
+        svc = MockDockerService(_snapshot)
+        app = DockSurfApp(docker=svc, config=Config(confirm_prune=False))
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            await pilot.press("P")
+            await wait_until(lambda: _has(app, PruneScreen), 2.0)
+            await pilot.pause(0.2)
+            target_row = f"#{PRUNE_TARGETS_ID}"
+            await pilot.click(target_row, offset=(4, 1))
+            await pilot.click(target_row, offset=(4, 1))
+            await pilot.pause(0.3)
+            self.assertFalse(any(c[0] == "remove_container" for c in svc.calls))
+            self.assertTrue(_has(app, PruneScreen))
+
+    async def test_going_compact_keeps_the_focused_pane_visible(self) -> None:
+        """Wide → tab to the preview → shrink: the preview must stay shown and
+        focused, and esc flips back to the targets rather than doing nothing."""
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            await pilot.press("P")
+            await wait_until(lambda: _has(app, PruneScreen), 2.0)
+            screen = app.screen_stack[-1]
+            assert isinstance(screen, PruneScreen)
+            await pilot.pause(0.2)
+            await pilot.press("tab")
+            await pilot.resize_terminal(70, 20)
+            await wait_until(lambda: screen.has_class("-compact"), 2.0)
+            self.assertTrue(screen.has_class("-show-preview"))
+            self.assertIs(screen.focused, screen.query_one(f"#{PRUNE_PREVIEW_ID}"))
+            await pilot.press("escape")  # back to the targets, screen stays
+            await pilot.pause(0.1)
+            self.assertFalse(screen.has_class("-show-preview"))
+            self.assertIs(screen.focused, screen.query_one(f"#{PRUNE_TARGETS_ID}"))
+            self.assertTrue(_has(app, PruneScreen))
+
+    async def test_data_arriving_during_confirm_waits_until_it_closes(self) -> None:
+        """New candidates can arrive ticked; while the y/n prompt is up they
+        must not change what `y` runs."""
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            await pilot.press("P")
+            await wait_until(lambda: _has(app, PruneScreen), 2.0)
+            screen = app.screen_stack[-1]
+            assert isinstance(screen, PruneScreen)
+            await pilot.pause(0.2)
+            await pilot.press("enter")  # the y/n prompt
+            await pilot.pause(0.1)
+            before = screen.state.summary().counts
+            snap = _snapshot()
+            snap.containers.append(
+                replace(
+                    make_container("late", running=False),
+                    state="exited",
+                    status="Exited (0) 1 minute ago",
+                )
+            )
+            screen.update_data(app._prune_candidates(snap, None), (), None)
+            self.assertEqual(screen.state.summary().counts, before)
+            await pilot.press("n")
+            await pilot.pause(0.1)
+            self.assertEqual(
+                screen.state.summary().counts["containers"],
+                before["containers"] + 1,
+            )
 
 
 class ResizeTests(unittest.IsolatedAsyncioTestCase):

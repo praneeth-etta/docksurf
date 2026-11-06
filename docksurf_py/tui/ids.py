@@ -42,8 +42,21 @@ BTN_LAYER_HISTORY_CLOSE_ID = "layer-history-close"
 PICKER_LIST_ID = "picker-list"
 BTN_PICKER_CANCEL_ID = "picker-cancel"
 
-# PruneScreen cancel button (target buttons use `PRUNE_TARGETS` in core.types)
-BTN_PRUNE_CANCEL_ID = "prune-cancel"
+# PruneScreen widget IDs
+PRUNE_TOP_ID = "prune-top"
+PRUNE_BOTTOM_ID = "prune-bottom"
+PRUNE_DISK_ID = "prune-disk"
+PRUNE_MAIN_ID = "prune-main"
+PRUNE_TARGETS_PANEL_ID = "prune-targets-panel"
+PRUNE_TARGETS_ID = "prune-targets"
+PRUNE_LEGEND_ID = "prune-legend"
+PRUNE_TARGETS_HINT_ID = "prune-targets-hint"
+PRUNE_PREVIEW_PANEL_ID = "prune-preview-panel"
+PRUNE_AGE_ID = "prune-age"
+PRUNE_BANNER_ID = "prune-banner"
+PRUNE_PREVIEW_ID = "prune-preview"
+PRUNE_PREVIEW_HINT_ID = "prune-preview-hint"
+PRUNE_STRIP_ID = "prune-strip"
 
 DETAIL_PANE_ID = "detail-pane"
 LIVE_PANEL_ID = "live-panel"

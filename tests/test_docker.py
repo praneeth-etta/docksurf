@@ -628,93 +628,25 @@ class PruneTests(unittest.TestCase):
         client._sdk = MagicMock()
         return client
 
-    def test_prune_containers_reports_count_and_reclaimed(self) -> None:
+    def test_prune_build_cache_reports_reclaimed_bytes(self) -> None:
         client = self._client()
-        client._sdk.containers.prune.return_value = {
-            "ContainersDeleted": ["a", "b"],
+        client._sdk.api.prune_builds.return_value = {
+            "CachesDeleted": ["a", "b"],
             "SpaceReclaimed": 1536,
         }
-        result = client.prune_containers()
+        result = client.prune_build_cache()
         self.assertTrue(result.ok)
-        self.assertIn("2", result.message)
+        self.assertEqual(result.reclaimed_bytes, 1536)
         self.assertIn(format_size(1536), result.message)
+        client._sdk.api.prune_builds.assert_called_once_with(filters=None, all=True)
 
-    def test_prune_containers_handles_none_deleted(self) -> None:
+    def test_prune_build_cache_age_becomes_an_until_filter(self) -> None:
         client = self._client()
-        client._sdk.containers.prune.return_value = {
-            "ContainersDeleted": None,
-            "SpaceReclaimed": 0,
-        }
-        result = client.prune_containers()
-        self.assertTrue(result.ok)
-        self.assertIn("0", result.message)
-
-    def test_prune_images_uses_dangling_filter(self) -> None:
-        client = self._client()
-        client._sdk.images.prune.return_value = {
-            "ImagesDeleted": [{"Deleted": "sha256:x"}],
-            "SpaceReclaimed": 2048,
-        }
-        result = client.prune_images()
-        client._sdk.images.prune.assert_called_once_with(filters={"dangling": True})
-        self.assertTrue(result.ok)
-        self.assertIn("1", result.message)
-
-    def test_prune_volumes_reports_count_and_reclaimed(self) -> None:
-        client = self._client()
-        client._sdk.volumes.prune.return_value = {
-            "VolumesDeleted": ["v1"],
-            "SpaceReclaimed": 100,
-        }
-        result = client.prune_volumes()
-        self.assertTrue(result.ok)
-        self.assertIn("1", result.message)
-
-    def test_prune_networks_is_count_only(self) -> None:
-        client = self._client()
-        client._sdk.networks.prune.return_value = {"NetworksDeleted": ["net1", "net2"]}
-        result = client.prune_networks()
-        self.assertTrue(result.ok)
-        self.assertIn("2", result.message)
-        self.assertNotIn("reclaimed", result.message)
-
-    def test_prune_system_sums_across_categories(self) -> None:
-        client = self._client()
-        client._sdk.containers.prune.return_value = {
-            "ContainersDeleted": ["a"],
-            "SpaceReclaimed": 100,
-        }
-        client._sdk.networks.prune.return_value = {"NetworksDeleted": ["n1", "n2"]}
-        client._sdk.images.prune.return_value = {
-            "ImagesDeleted": ["i1"],
-            "SpaceReclaimed": 200,
-        }
-        client._sdk.api.prune_builds.return_value = {"SpaceReclaimed": 50}
-        result = client.prune_system()
-        self.assertTrue(result.ok)
-        self.assertIn("4", result.message)  # 1 container + 2 networks + 1 image
-        self.assertIn(format_size(350), result.message)
-
-    def test_prune_system_tolerates_missing_prune_builds(self) -> None:
-        client = self._client()
-        client._sdk.containers.prune.return_value = {
-            "ContainersDeleted": [],
-            "SpaceReclaimed": 0,
-        }
-        client._sdk.networks.prune.return_value = {"NetworksDeleted": []}
-        client._sdk.images.prune.return_value = {
-            "ImagesDeleted": [],
-            "SpaceReclaimed": 0,
-        }
-        client._sdk.api.prune_builds.side_effect = AttributeError("no such endpoint")
-        result = client.prune_system()
-        self.assertTrue(result.ok)
-
-    def test_uninitialized_client_prune_is_daemon_unreachable(self) -> None:
-        client = DockerClient()
-        result = client.prune_containers()
-        self.assertFalse(result.ok)
-        self.assertEqual(result.kind, CommandErrorKind.DAEMON_UNREACHABLE)
+        client._sdk.api.prune_builds.return_value = {}
+        client.prune_build_cache(older_than_hours=168)
+        client._sdk.api.prune_builds.assert_called_once_with(
+            filters={"until": "168h"}, all=True
+        )
 
 
 class InspectResourceTests(unittest.TestCase):
