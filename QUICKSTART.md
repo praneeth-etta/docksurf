@@ -55,14 +55,21 @@ docksurf --config ~/alt-config.toml      # a non-default config.toml
 ## 3. First things to try
 
 - `↑` / `↓` and `Tab` — move around the table and switch between Containers / Images / Volumes / Networks tabs (or jump straight there with `1`-`4`)
-- Select a running container and glance at the detail pane — image, ports, uptime, live CPU/mem/net stats
-- `l` — open the log viewer for the selected container
-- `/` — search / filter the current tab
+- Select a running container and watch the side column — its detail card, live CPU/mem/net sparklines and logs follow your cursor. (On a narrow terminal, under 120×30, the side column is hidden: press `z` to see it.)
+- `l` — open the selected container's logs full-view (`l` or `Esc` to close)
+- `/` — search / filter the current tab; `F` — cycle its status chip (running / stopped / failed on Containers)
 - `s` / `S` / `x` — stop / start / restart the focused container
 - `space` then `d` — mark a few rows and delete them as a batch
+- On the Images, Volumes or Networks tab, `enter` — jump to the container that uses the focused row
+- `P` — the prune screen: preview exactly what would be removed, then tick targets and `enter`
+- `M` — cycle the theme
 - `?` — the full help screen; your fallback whenever you forget a key
 
-## 4. Go deeper
+## 4. Configure (optional)
 
-- [KEYBINDINGS.md](KEYBINDINGS.md) — every key, every tab, the log pane
-- [README.md](README.md) — highlights, architecture, Docker contexts (including remote hosts), logging
+The first run writes a commented `config.toml` to your OS config directory (`~/.config/docksurf/config.toml` on Linux). It sets the default log tail/`--since`, which confirmations to ask, and whether the side column streams logs. See [Configuration](README.md#configuration).
+
+## 5. Go deeper
+
+- [KEYBINDINGS.md](KEYBINDINGS.md) — every key, every tab, the logs, the prune screen
+- [README.md](README.md) — highlights, tabs, configuration, architecture, Docker contexts (including remote hosts), logging
