@@ -8,6 +8,7 @@ and when a `top` result is stale. Both only answer questions — the UI layer
 does the fetching, streaming and rendering.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from docksurf_py.core.models import (
@@ -78,6 +79,23 @@ class DetailCache:
             self._system_df_in_flight = True
             return True
         return False
+
+    def system_df_due_in(self, now: float) -> float | None:
+        """Seconds until a stale cache may be refetched, or None when nothing
+        is owed (not flagged stale, or a fetch is already in flight). Lets the
+        caller retry once `SYSTEM_DF_MIN_AGE` has passed instead of waiting for
+        the next tab switch."""
+        if not self._system_df_stale or self._system_df_in_flight:
+            return None
+        return max(SYSTEM_DF_MIN_AGE - (now - self.system_df_at), 0.0)
+
+    def image_shared_sizes(self) -> Mapping[str, int] | None:
+        """Per-image shared-layer bytes from the cached df, or None while there
+        is no reading or an event has made it stale (callers show "computing…"
+        rather than a figure that may no longer hold)."""
+        if self.system_df is None or self._system_df_stale:
+            return None
+        return self.system_df.image_shared_sizes
 
     def mark_system_df_stale(self) -> None:
         """An image/volume-changing event arrived; refetch on next tab entry."""

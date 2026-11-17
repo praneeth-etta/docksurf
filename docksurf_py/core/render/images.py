@@ -1,9 +1,10 @@
 """Image table cells: pure builders for the Images tab (Tide)."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import NamedTuple
 
 from rich.markup import escape
 
@@ -226,22 +227,80 @@ def image_row_cells(
     )
 
 
-def marked_size(items: Sequence[Image]) -> int:
-    """Total size of the marked images, counting each image id once: several
-    tag rows of one image share its layers."""
-    return sum({i.id: i.size_bytes for i in items}.values())
+class Reclaim(NamedTuple):
+    """Disk that removing some images brings back. `exact` is True when it is
+    precisely `bytes`, False when `bytes` is a floor (see `marked_reclaim`)."""
+
+    bytes: int
+    exact: bool
 
 
-def marked_summary(items: Sequence[Image], p: Palette) -> SafeMarkup:
-    """`✓ 3 marked · 7.17GB`: the number of marked rows and the disk they
-    would free (see `marked_size`)."""
+def marked_reclaim(
+    marked: Sequence[Image],
+    images: Sequence[Image],
+    shared: Mapping[str, int] | None,
+) -> Reclaim | None:
+    """Disk freed by removing `marked`, from what Docker reports per image, or
+    None while that isn't known yet (`shared` is None, or lacks a marked image).
+
+    An image's layers are only deleted with its last tag, and only if no
+    container uses it, so an image counts when every tag row of its id is
+    marked and none is in use; anything else is an untag and frees nothing.
+    Of a counted image, `Size - shared` (layers no other image uses) always
+    comes back. One image is therefore exact. With several, layers shared
+    only among the marked ones are freed too, so the sum is a floor.
+    """
+    marked_rows = {(i.id, i.repository, i.tag) for i in marked}
+    total = 0
+    counted = 0
+    for image_id in {i.id for i in marked}:
+        rows = [i for i in images if i.id == image_id]
+        if not rows:
+            rows = [i for i in marked if i.id == image_id]
+        if any((r.id, r.repository, r.tag) not in marked_rows for r in rows):
+            continue  # another tag keeps the image alive
+        if any(r.used_by for r in rows):
+            continue  # a container still uses its layers
+        if shared is None or image_id not in shared:
+            return None
+        total += max(rows[0].size_bytes - shared[image_id], 0)
+        counted += 1
+    return Reclaim(total, exact=counted <= 1)
+
+
+def reclaim_text(reclaim: Reclaim | None) -> str:
+    """`frees 412MB`, `frees at least 1.2GB`, `frees nothing`, or `computing…`."""
+    if reclaim is None:
+        return "computing…"
+    if reclaim.bytes == 0:
+        return "frees nothing" if reclaim.exact else "frees little"
+    size = format_size(reclaim.bytes)
+    return f"frees {size}" if reclaim.exact else f"frees at least {size}"
+
+
+def reclaim_note(reclaim: Reclaim | None) -> str:
+    """The sentence for a delete confirmation (` Frees 412MB.`), empty while
+    the figure isn't known or when a floor of zero says nothing useful."""
+    if reclaim is None or (reclaim.bytes == 0 and not reclaim.exact):
+        return ""
+    text = reclaim_text(reclaim)
+    return f" {text[0].upper()}{text[1:]}."
+
+
+def marked_summary(
+    items: Sequence[Image], reclaim: Reclaim | None, p: Palette
+) -> SafeMarkup:
+    """`✓ 3 marked · frees at least 1.2GB`: the number of marked rows and the
+    disk their removal brings back (see `marked_reclaim`)."""
     return SafeMarkup(
         f"[bold {p.primary}]✓ {len(items)} marked[/]"
-        + fg(p, "muted", f" · {format_size(marked_size(items))}")
+        + fg(p, "muted", f" · {reclaim_text(reclaim)}")
     )
 
 
-def images_footer(marked: Sequence[Image], p: Palette) -> SafeMarkup:
+def images_footer(
+    marked: Sequence[Image], reclaim: Reclaim | None, p: Palette
+) -> SafeMarkup:
     """The Images panel's bottom line: the marked summary with its actions,
     or a note about the shortened registry names when nothing is marked."""
     if not marked:
@@ -256,7 +315,9 @@ def images_footer(marked: Sequence[Image], p: Palette) -> SafeMarkup:
             )
         )
     )
-    return SafeMarkup(f"{marked_summary(marked, p)}{fg(p, 'muted', ' · ')}{keys}")
+    return SafeMarkup(
+        f"{marked_summary(marked, reclaim, p)}{fg(p, 'muted', ' · ')}{keys}"
+    )
 
 
 # --- Layers panel ------------------------------------------------------------

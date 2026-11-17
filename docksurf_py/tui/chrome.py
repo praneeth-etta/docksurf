@@ -24,7 +24,12 @@ from docksurf_py.core.render.chrome import (
     tab_summaries,
     top_bar,
 )
-from docksurf_py.core.render.images import images_footer
+from docksurf_py.core.render.images import (
+    Reclaim,
+    images_footer,
+    marked_reclaim,
+    reclaim_note,
+)
 from docksurf_py.core.render.networks import networks_footer
 from docksurf_py.core.render.observability import images_disk_line, render_df_bars
 from docksurf_py.core.render.palette import fg
@@ -231,8 +236,18 @@ class ChromeController(_Base):
             return
         panel.border_subtitle = Text.from_markup(build(marked))
 
+    def _marked_image_reclaim(self, marked: list[Image]) -> Reclaim | None:
+        images = self.snapshot.images if self.snapshot is not None else []
+        return marked_reclaim(marked, images, self._details.image_shared_sizes())
+
     def _images_footer(self, marked: list[Image]) -> SafeMarkup:
-        return images_footer(marked, self._view.palette)
+        return images_footer(
+            marked, self._marked_image_reclaim(marked), self._view.palette
+        )
+
+    def _images_delete_note(self, items: list[Image]) -> str:
+        """The confirm dialog's `Frees 412MB.` for removing `items`."""
+        return reclaim_note(self._marked_image_reclaim(items))
 
     def _repaint_toolbar_line(self) -> None:
         """The active tab's summary line above the filter, hidden if it has none."""

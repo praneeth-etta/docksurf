@@ -75,7 +75,6 @@ class ConnectionChangedTests(unittest.TestCase):
 class NoiseEventTests(unittest.TestCase):
     def test_prefix_match_ignores_command_suffix(self) -> None:
         self.assertTrue(is_noise_event("exec_start: /bin/sh -c echo"))
-        self.assertTrue(is_noise_event("health_status: unhealthy"))
         self.assertFalse(is_noise_event("start"))
         self.assertFalse(is_noise_event(""))
 
@@ -138,7 +137,7 @@ class EventWatcherTests(unittest.TestCase):
         events: list[int] = []
         done = threading.Event()
 
-        def on_event() -> None:
+        def on_event(kind: str) -> None:
             events.append(1)
             if len(events) == 2:
                 done.set()
@@ -153,6 +152,36 @@ class EventWatcherTests(unittest.TestCase):
         _run(watcher, done)
         self.assertEqual(len(events), 2)
 
+    def test_event_callback_gets_the_event_type(self) -> None:
+        docker = _FakeDocker(
+            [
+                _Stream(
+                    [
+                        {"Type": "container", "Action": "start"},
+                        {"Type": "image", "Action": "delete"},
+                        {"Action": "die"},  # no Type at all
+                    ]
+                )
+            ]
+        )
+        kinds: list[str] = []
+        done = threading.Event()
+
+        def on_event(kind: str) -> None:
+            kinds.append(kind)
+            if len(kinds) == 3:
+                done.set()
+
+        watcher = EventWatcher(
+            docker,  # type: ignore[arg-type]
+            on_event=on_event,
+            on_connection=lambda s: None,
+            on_reconnected=lambda: None,
+            retry_seconds=0.01,
+        )
+        _run(watcher, done)
+        self.assertEqual(kinds, ["container", "image", ""])
+
     def test_stream_error_marks_disconnected_then_reconnects(self) -> None:
         docker = _FakeDocker(
             [_Stream([], error=ConnectionError("gone"))], reconnect_after=1
@@ -161,7 +190,7 @@ class EventWatcherTests(unittest.TestCase):
         reconnected = threading.Event()
         watcher = EventWatcher(
             docker,  # type: ignore[arg-type]
-            on_event=lambda: None,
+            on_event=lambda kind: None,
             on_connection=lambda s: statuses.append(s.status),
             on_reconnected=reconnected.set,
             retry_seconds=0.01,
@@ -178,7 +207,7 @@ class EventWatcherTests(unittest.TestCase):
         docker = _FakeDocker([_Stream([{"Action": "start"}])])
         reported = threading.Event()
 
-        def boom() -> None:
+        def boom(kind: str) -> None:
             raise RuntimeError("UI gone")
 
         watcher = EventWatcher(
@@ -198,7 +227,7 @@ class EventWatcherTests(unittest.TestCase):
         started = threading.Event()
         watcher = EventWatcher(
             docker,  # type: ignore[arg-type]
-            on_event=lambda: None,
+            on_event=lambda kind: None,
             on_connection=lambda s: started.set(),
             on_reconnected=lambda: None,
             retry_seconds=5.0,

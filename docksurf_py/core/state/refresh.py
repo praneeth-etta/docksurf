@@ -20,7 +20,10 @@ logger = logging.getLogger(__name__)
 
 # Docker event prefixes that don't change the rendered state and would only
 # trigger unnecessary refreshes. Exec events include a command after ':', so
-# matching is done on the action prefix.
+# matching is done on the action prefix. Healthchecks run as execs, so every
+# probe emits exec_create/start/die. `health_status` is deliberately NOT here:
+# Docker emits it only when the health status changes (starting -> healthy ->
+# unhealthy), and the table's STARTING/UNHEALTHY states depend on it.
 EVENT_NOISE = frozenset(
     {
         "exec_create",
@@ -28,7 +31,6 @@ EVENT_NOISE = frozenset(
         "exec_die",
         "exec_detach",
         "top",
-        "health_status",
     }
 )
 
@@ -109,16 +111,17 @@ class EventWatcher:
 
     `run()` blocks until `stop()`; call it from a background thread. Callbacks
     run on that thread — the caller marshals them to the UI thread:
-    `on_event` for each non-noise event, `on_connection` with the current
-    connection state after every stream ends and every reconnect attempt,
-    `on_reconnected` once a reconnect attempt succeeds.
+    `on_event` (given the event's `Type`: container, image, …) for each
+    non-noise event, `on_connection` with the current connection state after
+    every stream ends and every reconnect attempt, `on_reconnected` once a
+    reconnect attempt succeeds.
     """
 
     def __init__(
         self,
         docker: DockerService,
         *,
-        on_event: Callable[[], None],
+        on_event: Callable[[str], None],
         on_connection: Callable[[ConnectionState], None],
         on_reconnected: Callable[[], None],
         retry_seconds: float = RETRY_SECONDS,
@@ -142,7 +145,7 @@ class EventWatcher:
                         break
                     if is_noise_event(event.get("Action", "")):
                         continue
-                    self._on_event()
+                    self._on_event(event.get("Type", ""))
             except Exception:
                 # Usually a callback racing app shutdown, not a Docker failure.
                 # `EventStream` records daemon errors in `.error` instead of

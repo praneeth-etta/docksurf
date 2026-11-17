@@ -228,6 +228,13 @@ def _parse_system_df(raw: dict) -> SystemDf:
             for c in containers
             if c.get("Id")
         },
+        image_shared_sizes={
+            i["Id"]: i["SharedSize"]
+            for i in images
+            if i.get("Id")
+            and isinstance(i.get("SharedSize"), int)
+            and i["SharedSize"] >= 0
+        },
         volume_sizes={
             v["Name"]: _vsize(v) for v in volumes if v.get("Name") and _vsize(v) >= 0
         },

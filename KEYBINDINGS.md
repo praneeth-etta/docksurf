@@ -28,7 +28,7 @@ Full keybinding reference for DockSurf. For the handful you'll use constantly, s
 | `[` / `]` | Previous / next tab                                       |
 | `~`     | A whale. Just for fun                                       |
 
-**Multi-select + bulk actions**: mark any number of rows with `space` (on any tab), then `s`/`S`/`d` act on the whole marked set instead of just the focused row — e.g. mark five stopped test containers and `d` once to remove them all behind a single confirmation. Bulk stop/start silently skips marked containers that don't qualify (already stopped/running); bulk delete reuses each resource's normal guards (in-use volumes, built-in networks aren't touched). The Images footer shows how much space the marked images would free.
+**Multi-select + bulk actions**: mark any number of rows with `space` (on any tab), then `s`/`S`/`d` act on the whole marked set instead of just the focused row — e.g. mark five stopped test containers and `d` once to remove them all behind a single confirmation. Bulk stop/start silently skips marked containers that don't qualify (already stopped/running); bulk delete reuses each resource's normal guards (in-use volumes, built-in networks aren't touched). The Images footer shows how much space the marked images would free (at least that much when several are marked).
 
 **Groups**: Compose projects on the Containers tab, and the IN USE / ORPHANED groups on Volumes and COMPOSE PROJECTS / OTHER / BUILT-IN groups on Networks, can be collapsed with `space` on their header row.
 

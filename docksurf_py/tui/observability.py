@@ -59,6 +59,8 @@ class LiveStatsController(_Base):
 
     # Pending debounce timer for `_schedule_side_retarget`.
     _side_retarget_timer: Timer | None = None
+    # Pending retry for a stale `docker system df` (see `_sync_system_df`).
+    _df_retry_timer: Timer | None = None
 
     def _schedule_side_retarget(self) -> None:
         """Retarget the side panels once the cursor has been still for
@@ -151,6 +153,9 @@ class LiveStatsController(_Base):
         if self._side_retarget_timer is not None:
             self._side_retarget_timer.stop()
             self._side_retarget_timer = None
+        if self._df_retry_timer is not None:
+            self._df_retry_timer.stop()
+            self._df_retry_timer = None
         self._live.retarget_stats(None)
         self._stop_stats_stream()
         self._live.clear_top()
@@ -170,8 +175,20 @@ class LiveStatsController(_Base):
     def _sync_system_df(self) -> None:
         """Fetch `docker system df` for the Images/Volumes disk figures if the
         cache wants it (first use, older than a minute, or flagged by events)."""
-        if self._details.want_system_df(time.monotonic()):
+        now = time.monotonic()
+        if self._details.want_system_df(now):
             self._fetch_system_df()
+            return
+        # Flagged stale but fetched too recently: come back once the minimum age
+        # has passed, so a delete right after a fetch still gets its refetch.
+        due = self._details.system_df_due_in(now)
+        if due is not None and self._df_retry_timer is None:
+            self._df_retry_timer = self.set_timer(due + 0.1, self._retry_system_df)
+
+    def _retry_system_df(self) -> None:
+        self._df_retry_timer = None
+        if self.query_one(TabbedContent).active in (TabID.IMAGES, TabID.VOLUMES):
+            self._sync_system_df()
 
     @work(thread=True)
     def _fetch_system_df(self) -> None:
@@ -182,6 +199,8 @@ class LiveStatsController(_Base):
         if self._details.store_system_df(df, time.monotonic()):
             self._repaint_toolbar_line()
             self._repaint_disk_panel()
+        # The marked-images figure waits on this reading, changed or not.
+        self._repaint_footer()
 
     # --- `t`: on-demand running-process snapshot ---
 

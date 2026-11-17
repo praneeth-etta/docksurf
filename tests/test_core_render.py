@@ -16,6 +16,7 @@ from docksurf_py.core.models import (
 )
 from docksurf_py.core.render.images import (
     SIZE_WIDTH,
+    Reclaim,
     RepoParts,
     clean_layer_command,
     compact_relative,
@@ -25,8 +26,10 @@ from docksurf_py.core.render.images import (
     images_footer,
     layers_summary,
     layers_title,
-    marked_size,
+    marked_reclaim,
     marked_summary,
+    reclaim_note,
+    reclaim_text,
     repository_cell,
     split_repository,
     status_rank,
@@ -398,40 +401,105 @@ class ImageStatusAndRowTests(unittest.TestCase):
 
 class MarkedSummaryTests(unittest.TestCase):
     p = TIDE_PALETTE
+    GB = 1024**3
 
     @staticmethod
-    def _img(image_id: str, tag: str, size: int) -> Image:
-        return Image(image_id, "app", tag, size, False, [], "")
+    def _img(
+        image_id: str,
+        tag: str,
+        size: int,
+        used_by: list[str] | None = None,
+        repo: str = "app",
+    ) -> Image:
+        return Image(image_id, repo, tag, size, False, used_by or [], "")
 
-    def test_size_counts_each_image_id_once(self) -> None:
-        items = [
-            self._img("sha256:a", "latest", 100),
-            self._img("sha256:a", "1.0", 100),  # second tag of the same image
-            self._img("sha256:b", "old", 50),
-        ]
-        self.assertEqual(marked_size(items), 150)
-        self.assertEqual(marked_size([]), 0)
+    def test_one_image_frees_its_unshared_part_exactly(self) -> None:
+        mb = 1024**2
+        a = self._img("sha256:a", "latest", 2500 * mb)
+        reclaim = marked_reclaim([a], [a], {"sha256:a": 2200 * mb})
+        self.assertEqual(reclaim, Reclaim(300 * mb, exact=True))
+        self.assertEqual(reclaim_text(reclaim), "frees 300.00MB")
 
-    def test_summary_counts_rows_but_sums_distinct_images(self) -> None:
-        gb = 1024**3
-        items = [self._img("sha256:a", "x", 2 * gb), self._img("sha256:a", "y", 2 * gb)]
+    def test_several_images_are_a_floor(self) -> None:
+        mb = 1024**2
+        a = self._img("sha256:a", "x", 1000 * mb, repo="a")
+        b = self._img("sha256:b", "x", 1000 * mb, repo="b")
+        shared = {"sha256:a": 900 * mb, "sha256:b": 800 * mb}
+        reclaim = marked_reclaim([a, b], [a, b], shared)
+        self.assertEqual(reclaim, Reclaim(300 * mb, exact=False))
+        self.assertEqual(reclaim_text(reclaim), "frees at least 300.00MB")
+
+    def test_an_image_with_another_tag_left_is_only_untagged(self) -> None:
+        latest = self._img("sha256:a", "latest", 1000)
+        old = self._img("sha256:a", "1.0", 1000)
+        # Only one of the two tags is marked: nothing is deleted.
         self.assertEqual(
-            Text.from_markup(marked_summary(items, self.p)).plain, "✓ 2 marked · 2.00GB"
+            marked_reclaim([latest], [latest, old], {"sha256:a": 0}),
+            Reclaim(0, exact=True),
+        )
+        # Both tags marked: the image goes, once.
+        self.assertEqual(
+            marked_reclaim([latest, old], [latest, old], {"sha256:a": 0}),
+            Reclaim(1000, exact=True),
+        )
+
+    def test_an_image_in_use_frees_nothing(self) -> None:
+        a = self._img("sha256:a", "latest", 1000, used_by=["web"])
+        self.assertEqual(marked_reclaim([a], [a], {"sha256:a": 0}), Reclaim(0, True))
+
+    def test_fully_shared_image_never_goes_negative(self) -> None:
+        a = self._img("sha256:a", "x", 100)
+        self.assertEqual(marked_reclaim([a], [a], {"sha256:a": 500}).bytes, 0)
+
+    def test_unknown_until_the_df_has_the_image(self) -> None:
+        a = self._img("sha256:a", "x", 100)
+        self.assertIsNone(marked_reclaim([a], [a], None))  # no reading / stale
+        self.assertIsNone(marked_reclaim([a], [a], {}))  # pulled after the reading
+        self.assertEqual(reclaim_text(None), "computing…")
+
+    def test_nothing_marked_frees_nothing(self) -> None:
+        self.assertEqual(marked_reclaim([], [], {}), Reclaim(0, exact=True))
+
+    def test_texts_and_confirm_notes(self) -> None:
+        self.assertEqual(reclaim_text(Reclaim(0, exact=True)), "frees nothing")
+        self.assertEqual(reclaim_text(Reclaim(0, exact=False)), "frees little")
+        self.assertEqual(reclaim_note(Reclaim(self.GB, exact=True)), " Frees 1.00GB.")
+        self.assertEqual(
+            reclaim_note(Reclaim(self.GB, exact=False)), " Frees at least 1.00GB."
+        )
+        self.assertEqual(reclaim_note(Reclaim(0, exact=True)), " Frees nothing.")
+        self.assertEqual(reclaim_note(Reclaim(0, exact=False)), "")
+        self.assertEqual(reclaim_note(None), "")
+
+    def test_summary_counts_rows_and_shows_the_reclaim(self) -> None:
+        items = [self._img("sha256:a", "x", 1), self._img("sha256:a", "y", 1)]
+        reclaim = Reclaim(self.GB, exact=False)
+        self.assertEqual(
+            Text.from_markup(marked_summary(items, reclaim, self.p)).plain,
+            "✓ 2 marked · frees at least 1.00GB",
+        )
+        self.assertEqual(
+            Text.from_markup(marked_summary(items, None, self.p)).plain,
+            "✓ 2 marked · computing…",
         )
 
     def test_footer_without_marks_is_the_registry_note(self) -> None:
         self.assertEqual(
-            Text.from_markup(images_footer([], self.p)).plain,
+            Text.from_markup(images_footer([], None, self.p)).plain,
             "registry prefixes shortened · full name in detail",
         )
 
     def test_footer_with_marks_lists_the_actions(self) -> None:
         plain = Text.from_markup(
-            images_footer([self._img("sha256:a", "x", 1024**3)], self.p)
+            images_footer(
+                [self._img("sha256:a", "x", self.GB)],
+                Reclaim(self.GB, exact=True),
+                self.p,
+            )
         ).plain
         self.assertEqual(
             plain,
-            "✓ 1 marked · 1.00GB · d delete marked   a mark dangling   esc clear",
+            "✓ 1 marked · frees 1.00GB · d delete marked   a mark dangling   esc clear",
         )
 
 

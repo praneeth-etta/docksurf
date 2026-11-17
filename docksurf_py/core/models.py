@@ -317,6 +317,12 @@ class SystemDf:
     # the daemon hasn't computed (-1) is left out.
     container_sizes: dict[str, int] = field(default_factory=dict)
     volume_sizes: dict[str, int] = field(default_factory=dict)
+    # Per-image bytes of layers shared with at least one other image (keyed by
+    # full image id). An image frees at most `Size - shared` when removed, and
+    # at least that once its last tag goes, since shared layers stay on disk
+    # until every image using them is gone. Images the daemon didn't report a
+    # figure for (a negative `SharedSize`) are left out.
+    image_shared_sizes: dict[str, int] = field(default_factory=dict)
     # Disk actually in use, counting layers shared between images once (the
     # payload's `LayersSize` plus containers, volumes and build cache). None
     # when the daemon didn't report `LayersSize`; `total_size` sums each

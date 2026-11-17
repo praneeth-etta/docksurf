@@ -77,6 +77,28 @@ class SystemDfCacheTests(unittest.TestCase):
         self.assertFalse(cache.store_system_df(_df(), 200.0))
         self.assertEqual(cache.system_df_at, 200.0)
 
+    def test_shared_sizes_are_unknown_until_fresh(self) -> None:
+        cache = DetailCache()
+        self.assertIsNone(cache.image_shared_sizes())  # never fetched
+        df = _df()
+        df.image_shared_sizes["sha256:a"] = 7
+        cache.store_system_df(df, 100.0)
+        self.assertEqual(cache.image_shared_sizes(), {"sha256:a": 7})
+        cache.mark_system_df_stale()  # an image event: the figures may be wrong
+        self.assertIsNone(cache.image_shared_sizes())
+        cache.store_system_df(df, 110.0)
+        self.assertEqual(cache.image_shared_sizes(), {"sha256:a": 7})
+
+    def test_due_in_counts_down_to_the_min_age_when_stale(self) -> None:
+        cache = DetailCache()
+        cache.store_system_df(_df(), 100.0)
+        self.assertIsNone(cache.system_df_due_in(101.0))  # nothing owed
+        cache.mark_system_df_stale()
+        self.assertEqual(cache.system_df_due_in(102.0), 3.0)
+        self.assertEqual(cache.system_df_due_in(120.0), 0.0)
+        cache.want_system_df(120.0)  # fetch now in flight
+        self.assertIsNone(cache.system_df_due_in(120.0))
+
 
 class ImageLayersCacheTests(unittest.TestCase):
     layers = [ImageLayer("CMD", 0, "0"), ImageLayer("RUN x", 5, "0")]

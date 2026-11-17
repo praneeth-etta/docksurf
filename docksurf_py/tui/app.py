@@ -266,6 +266,9 @@ class ResourceEntry:
     # Bottom line of the list panel, built from the tab's marked items
     # (None: no footer on this tab).
     footer: Callable[[list], SafeMarkup] | None = None
+    # Extra sentence for the delete confirmation, built from the items about to
+    # go (e.g. the disk an image removal frees); None: nothing to add.
+    delete_note: Callable[[list], str] | None = None
     # Columns whose header is right-aligned over right-aligned cells.
     right_columns: frozenset[str] = frozenset()
     # One-line summary above the filter row, built for a width (None: no line).
@@ -340,6 +343,7 @@ class AppContext(Protocol):
     def _repaint_footer(self) -> None: ...
     def _select_pending_focus(self) -> None: ...
     def _images_footer(self, marked: list) -> SafeMarkup: ...
+    def _images_delete_note(self, items: list) -> str: ...
     def _images_toolbar_line(self, width: int) -> SafeMarkup: ...
     def _volumes_footer(self, marked: list) -> SafeMarkup: ...
     def _networks_footer(self, marked: list) -> SafeMarkup: ...
@@ -502,9 +506,12 @@ class DockSurfApp(
         Binding("~", "show_whale", "Whale", show=True),
     ]
     CSS_PATH = "app.tcss"
-    # Focus the first table at boot, not the first focusable widget (the filter
-    # input, which would swallow every key until the user leaves it).
-    AUTO_FOCUS = "DataTable"
+    # No automatic initial focus. The default would pick the filter input, which
+    # swallows every key; a selector like "DataTable" would pick the Containers
+    # table even when another tab was restored, and focusing a widget inside a
+    # tab pane makes `TabbedContent` activate that pane, undoing the restore.
+    # `on_mount` focuses the restored tab's own table instead.
+    AUTO_FOCUS = ""
 
     def __init__(
         self,
@@ -581,6 +588,7 @@ class DockSurfApp(
                 },
                 right_columns=frozenset({"Size"}),
                 footer=self._images_footer,
+                delete_note=self._images_delete_note,
                 cursor_gutter=True,
                 toolbar_line=self._images_toolbar_line,
             ),
@@ -648,6 +656,19 @@ class DockSurfApp(
             ),
         }
 
+    def _initial_tab(self) -> str:
+        """The tab to open on: the one saved last session, else the first.
+        Chosen in `compose()` (not by setting `.active` later) so the saved tab
+        is selected from the first frame."""
+        try:
+            return (
+                TabID(self._session.active_tab).value
+                if self._session.active_tab
+                else ""
+            )
+        except ValueError:
+            return ""
+
     def compose(self) -> ComposeResult:
         yield TopBar(id=TOP_BAR_ID)
         yield Static("", id=CONNECTION_BANNER_ID)
@@ -660,7 +681,7 @@ class DockSurfApp(
                         id=SEARCH_BAR_ID,
                     )
                     yield ChipBar(id=CHIP_BAR_ID)
-                with TabbedContent():
+                with TabbedContent(initial=self._initial_tab()):
                     with TabPane("Containers", id=TabID.CONTAINERS):
                         yield ContainerTable(id=TableID.CONTAINERS)
                         yield Static(
@@ -717,17 +738,14 @@ class DockSurfApp(
         )
         self._view.palette = palette_from_theme(self.available_themes[self.theme])
         self.theme_changed_signal.subscribe(self, self._on_theme_changed)
-        if self._session.active_tab:
-            try:
-                self.query_one(TabbedContent).active = TabID(self._session.active_tab)
-            except ValueError:
-                pass
         # DockerClient connects lazily on the first fetch_snapshot() call
         # (inside start_refresh()'s background worker), not here — so the
         # UI never blocks on the daemon round-trip before its first paint.
         # Any connection failure is surfaced from SnapshotManager once that
         # first fetch comes back.
         self.setup_tables()
+        active = TabID(self.query_one(TabbedContent).active)
+        self.query_one(f"#{self._resource_registry[active].table_id}").focus()
         self._apply_layout()
         self._sync_log_layout()
         self._repaint_chrome()

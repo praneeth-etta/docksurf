@@ -12,12 +12,15 @@ from textual.widgets import DataTable, TabbedContent
 from docksurf_py.core.config import Config
 from docksurf_py.core.connection import ConnectionState
 from docksurf_py.core.models import (
+    DiskUsageEntry,
     DockerSnapshot,
     Image,
     Network,
     NetworkEndpoint,
+    SystemDf,
     Volume,
 )
+from docksurf_py.core.session import SessionState
 from docksurf_py.core.state.view import LayoutMode
 from docksurf_py.core.types import TabID
 from docksurf_py.tui.app import DockSurfApp
@@ -151,6 +154,26 @@ class NavigationTests(unittest.IsolatedAsyncioTestCase):
             await wait_until(lambda: tabs.active == TabID.IMAGES, 2.0)
             await pilot.press("left_square_bracket")
             await wait_until(lambda: tabs.active == TabID.CONTAINERS, 2.0)
+
+    async def test_the_saved_tab_is_restored_and_its_table_is_focused(self) -> None:
+        # Regression: an initial-focus selector used to focus the Containers
+        # table, which made TabbedContent switch back to Containers.
+        for tab in (TabID.IMAGES, TabID.VOLUMES, TabID.NETWORKS):
+            app, _ = _app(session=SessionState(active_tab=tab.value))
+            async with app.run_test(size=(160, 40)) as pilot:
+                await pilot.pause()
+                await wait_until(lambda: bool(app._tables.rows.get(tab)), 3.0)
+                await pilot.pause(0.5)  # long enough for a late flip to land
+                self.assertEqual(app.query_one(TabbedContent).active, tab)
+                entry = app._resource_registry[tab]
+                self.assertEqual(app.focused.id, entry.table_id)
+
+    async def test_an_unknown_saved_tab_falls_back_to_containers(self) -> None:
+        app, _ = _app(session=SessionState(active_tab="tab-gone"))
+        async with app.run_test(size=(160, 40)) as pilot:
+            await pilot.pause()
+            self.assertEqual(app.query_one(TabbedContent).active, TabID.CONTAINERS)
+            self.assertEqual(app.focused.id, TableID.CONTAINERS)
 
     async def test_filter_narrows_the_rows_and_escape_hands_focus_back(self) -> None:
         app, _ = _app()
@@ -393,6 +416,83 @@ class ModalTests(unittest.IsolatedAsyncioTestCase):
                 screen.state.summary().counts["containers"],
                 before["containers"] + 1,
             )
+
+
+class ImageReclaimTests(unittest.IsolatedAsyncioTestCase):
+    """The marked-images footer and delete dialog quote what removal frees,
+    from the df's per-image shared sizes, and the df is refetched after an
+    image event without leaving the tab."""
+
+    @staticmethod
+    def _df(idle_shared: int) -> SystemDf:
+        return SystemDf(
+            entries=[DiskUsageEntry("Images", 2, 1, 800, 300)],
+            total_size=800,
+            total_reclaimable=300,
+            image_shared_sizes={"sha256:web": 0, "sha256:idle": idle_shared},
+        )
+
+    async def test_footer_and_dialog_quote_the_unshared_size(self) -> None:
+        app, svc = _app()
+        svc.system_df = lambda: self._df(100)  # type: ignore[method-assign]
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            await pilot.press("2")
+            await wait_until(lambda: app._details.image_shared_sizes() is not None, 3.0)
+            table = app.query_one(f"#{TableID.IMAGES}", DataTable)
+            table.focus()
+            rows = app._tables.rows[TabID.IMAGES]
+            table.move_cursor(row=next(i for i, r in enumerate(rows) if r.tag == "1"))
+            await pilot.pause()
+            await pilot.press("space")
+            await pilot.pause()
+
+            idle = next(r for r in rows if r.tag == "1")
+            self.assertIn("frees 200.00B", app._images_footer([idle]))
+            self.assertEqual(app._images_delete_note([idle]), " Frees 200.00B.")
+
+            await pilot.press("escape")  # clear the mark: single-row dialog
+            await pilot.press("d")
+            await wait_until(lambda: _has(app, ConfirmDialog), 2.0)
+            dialog = next(s for s in app.screen_stack if isinstance(s, ConfirmDialog))
+            self.assertIn("Frees 200.00B.", dialog._message)
+
+    async def test_only_image_and_volume_events_flag_the_df_stale(self) -> None:
+        app, svc = _app()
+        svc.system_df = lambda: self._df(100)  # type: ignore[method-assign]
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            await pilot.press("2")
+            await wait_until(lambda: app._details.image_shared_sizes() is not None, 3.0)
+            app._on_docker_event("container")
+            self.assertIsNotNone(app._details.image_shared_sizes())
+            app._on_docker_event("image")
+            self.assertIsNone(app._details.image_shared_sizes())
+
+    async def test_an_image_event_on_the_images_tab_refetches_the_df(self) -> None:
+        app, svc = _app()
+        reads: list[int] = []
+
+        def df() -> SystemDf:
+            reads.append(1)
+            return self._df(100 if len(reads) == 1 else 50)
+
+        svc.system_df = df  # type: ignore[method-assign]
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            await pilot.press("2")
+            await wait_until(lambda: app._details.image_shared_sizes() is not None, 3.0)
+            # Pretend the first reading is old enough that no retry delay applies.
+            app._details.system_df_at -= 10
+            app._on_docker_event("image")
+            app.start_refresh()
+            await wait_until(
+                lambda: (
+                    (app._details.image_shared_sizes() or {}).get("sha256:idle") == 50
+                ),
+                4.0,
+            )
+            self.assertEqual(len(reads), 2)
 
 
 class ResizeTests(unittest.IsolatedAsyncioTestCase):

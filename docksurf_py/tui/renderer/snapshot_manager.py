@@ -106,6 +106,10 @@ class SnapshotManager(_Base):
         # Restore selection last — after any filter re-populate — so it wins.
         self._restore_selection(active, focus_key)
         self._repaint_chrome()
+        if active in (TabID.IMAGES, TabID.VOLUMES):
+            # An image/volume event flagged the df stale; refetch now instead of
+            # waiting for the next tab entry (no-op when nothing is owed).
+            self._sync_system_df()
 
     def _populate_tab(self, tab_id: TabID) -> None:
         """(Re)populate a tab's table from the current snapshot and clear its dirty
@@ -224,7 +228,7 @@ class SnapshotManager(_Base):
         """
         watcher = EventWatcher(
             self.docker,
-            on_event=lambda: self.call_from_thread(self._on_docker_event),
+            on_event=lambda kind: self.call_from_thread(self._on_docker_event, kind),
             on_connection=lambda state: self.call_from_thread(
                 self._maybe_notify_connection_change, state
             ),
@@ -233,9 +237,13 @@ class SnapshotManager(_Base):
         self._event_watcher = watcher
         watcher.run()
 
-    def _on_docker_event(self) -> None:
-        # Cheap flag only: the df is refetched on the next Images/Volumes entry.
-        self._details.mark_system_df_stale()
+    def _on_docker_event(self, kind: str = "") -> None:
+        # Cheap flag only (the refetch happens after the refresh below lands, or
+        # on the next Images/Volumes entry). Only image and volume events change
+        # what the df reports for them; container events would just make every
+        # container start re-run a multi-second df.
+        if kind in ("image", "volume"):
+            self._details.mark_system_df_stale()
         # Coalesce bursts (e.g. `compose up` emits many events) into one refresh.
         if self._refresh_debounce is not None:
             self._refresh_debounce.stop()

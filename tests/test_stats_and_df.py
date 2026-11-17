@@ -120,6 +120,21 @@ class ParseSystemDfTests(unittest.TestCase):
         self.assertEqual(df.total_size, 520)
         self.assertEqual(df.total_reclaimable, 320)
 
+    def test_image_shared_sizes_are_kept_per_image_id(self) -> None:
+        raw = {
+            "Images": [
+                {"Id": "sha256:a", "Size": 100, "SharedSize": 60},
+                {"Id": "sha256:b", "Size": 100, "SharedSize": 0},
+                {"Id": "sha256:c", "Size": 100, "SharedSize": -1},  # not computed
+                {"Id": "sha256:d", "Size": 100},  # field absent
+                {"Size": 100, "SharedSize": 5},  # no id
+            ],
+        }
+        self.assertEqual(
+            _parse_system_df(raw).image_shared_sizes,
+            {"sha256:a": 60, "sha256:b": 0},
+        )
+
 
 class GetContainersFieldsTests(unittest.TestCase):
     """`get_containers()` now builds every field from the `/containers/json`
@@ -193,9 +208,12 @@ class EventNoiseFilterTests(unittest.TestCase):
         self.assertTrue(is_noise_event("exec_start: /bin/sh -c echo ok"))
         self.assertTrue(is_noise_event("exec_die"))
 
-    def test_periodic_health_status_is_noise(self) -> None:
-        self.assertTrue(is_noise_event("health_status: healthy"))
-        self.assertTrue(is_noise_event("health_status: unhealthy"))
+    def test_health_status_changes_are_not_noise(self) -> None:
+        # Docker emits health_status only when the status changes (the probes
+        # themselves are the exec_* events), and the table shows STARTING and
+        # UNHEALTHY, so a change must trigger a refresh.
+        self.assertFalse(is_noise_event("health_status: healthy"))
+        self.assertFalse(is_noise_event("health_status: unhealthy"))
 
     def test_real_state_changes_are_not_noise(self) -> None:
         for action in ("start", "die", "stop", "create", "destroy", "pull"):

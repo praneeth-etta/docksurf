@@ -101,16 +101,21 @@ class ResourceDeletionHandler(_Base):
         plan = self._plan_delete(active, item)
         if plan is None:
             return
+        note = entry.delete_note([item]) if entry.delete_note else ""
 
         if not self.config.confirm_delete:
             confirmed = True
             force = plan.force_default if plan.force_default is not None else False
         elif plan.force_default is None:
-            confirmed = await self.push_screen_wait(ConfirmDialog(plan.confirm_message))
+            confirmed = await self.push_screen_wait(
+                ConfirmDialog(plan.confirm_message + note)
+            )
             force = False
         else:
             confirmed, force = await self.push_screen_wait(
-                ConfirmDialog(plan.confirm_message, force_default=plan.force_default)
+                ConfirmDialog(
+                    plan.confirm_message + note, force_default=plan.force_default
+                )
             )
         self._apply_if_confirmed(confirmed, force, plan.command, plan.success_message)
 
@@ -125,6 +130,7 @@ class ResourceDeletionHandler(_Base):
         entry = self._resource_registry[tab_id]
         jobs: list[BulkJob] = []
         names: list[str] = []
+        eligible: list[Any] = []
         for item in self._marked_items(tab_id):
             key = row_key(item)
             plan = self._plan_delete(tab_id, item)
@@ -134,6 +140,7 @@ class ResourceDeletionHandler(_Base):
             force = plan.force_default if plan.force_default is not None else False
             jobs.append((key, name, bind_delete_command(plan, force)))
             names.append(name)
+            eligible.append(item)
 
         if not jobs:
             self.notify(
@@ -147,8 +154,9 @@ class ResourceDeletionHandler(_Base):
             preview = ", ".join(escape(n) for n in names[:8])
             if len(names) > 8:
                 preview += f", and {len(names) - 8} more"
+            note = entry.delete_note(eligible) if entry.delete_note else ""
             confirmed = await self.push_screen_wait(
-                ConfirmDialog(f"Delete {len(names)} {entry.label}(s)? {preview}")
+                ConfirmDialog(f"Delete {len(names)} {entry.label}(s)? {preview}{note}")
             )
             if not confirmed:
                 logger.debug("Bulk delete cancelled by user")
