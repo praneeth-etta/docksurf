@@ -78,7 +78,8 @@ class ComposeActionHandler(_Base):
             confirmed = await self.push_screen_wait(
                 ConfirmDialog(
                     f"Compose down '{escape(project.name)}'? This stops and removes "
-                    f"all {project.total_count} container(s) in the project."
+                    f"all {project.total_count} container(s) in the project.",
+                    verb="Compose down",
                 )
             )
             if not confirmed:
@@ -128,7 +129,9 @@ class ComposeActionHandler(_Base):
                 ConfirmDialog(
                     f"Rebuild service '{escape(c.compose_service)}' in project "
                     f"'{escape(c.compose_project)}'? Rebuilds its image from "
-                    "source and recreates the container."
+                    "source and recreates the container.",
+                    verb="Rebuild",
+                    destructive=False,
                 )
             )
             if not confirmed:

@@ -108,13 +108,16 @@ class ResourceDeletionHandler(_Base):
             force = plan.force_default if plan.force_default is not None else False
         elif plan.force_default is None:
             confirmed = await self.push_screen_wait(
-                ConfirmDialog(plan.confirm_message + note)
+                ConfirmDialog(plan.confirm_message + note, verb=plan.verb)
             )
             force = False
         else:
             confirmed, force = await self.push_screen_wait(
                 ConfirmDialog(
-                    plan.confirm_message + note, force_default=plan.force_default
+                    plan.confirm_message + note,
+                    force_default=plan.force_default,
+                    verb=plan.verb,
+                    force_label=plan.force_label,
                 )
             )
         self._apply_if_confirmed(confirmed, force, plan.command, plan.success_message)
@@ -156,7 +159,10 @@ class ResourceDeletionHandler(_Base):
                 preview += f", and {len(names) - 8} more"
             note = entry.delete_note(eligible) if entry.delete_note else ""
             confirmed = await self.push_screen_wait(
-                ConfirmDialog(f"Delete {len(names)} {entry.label}(s)? {preview}{note}")
+                ConfirmDialog(
+                    f"Delete {len(names)} {entry.label}(s)? {preview}{note}",
+                    verb="Delete",
+                )
             )
             if not confirmed:
                 logger.debug("Bulk delete cancelled by user")

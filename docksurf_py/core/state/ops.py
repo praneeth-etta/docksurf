@@ -27,7 +27,9 @@ EXEC_SHELL_CANDIDATES = ("bash", "sh")
 class DeletePlan:
     """What to confirm and run to delete one focused resource.
 
-    `force_default=None` renders a plain Confirm/Cancel dialog and `command`
+    `verb` names the action on the dialog's yes button ("Delete"), and
+    `force_label` says what the Force checkbox does for this resource.
+    `force_default=None` renders a plain yes/no dialog and `command`
     is always called with `force=False`. A `bool` shows a "Force" checkbox
     pre-checked to that default; `command` is then called with whatever the
     user leaves the checkbox at. Bulk delete (no interactive checkbox per
@@ -38,6 +40,8 @@ class DeletePlan:
     command: Callable[[bool], CommandResult]
     success_message: str
     force_default: bool | None = None
+    verb: str = "Delete"
+    force_label: str = "Force"
 
 
 @dataclass(frozen=True)
@@ -60,6 +64,7 @@ def plan_container_delete(docker: DockerService, c: Any) -> DeletePlan | Refusal
         command=lambda force: docker.remove_container(c.id, force=force),
         success_message=f"Removed container: {escape(c.name)}",
         force_default=c.running,
+        force_label="Force (kills it first)",
     )
 
 
@@ -79,6 +84,7 @@ def plan_image_delete(docker: DockerService, img: Image) -> DeletePlan:
         command=lambda force: docker.remove_image(remove_ref, force=force),
         success_message=f"Removed image {img_label}",
         force_default=in_use,
+        force_label="Force (remove although in use)",
     )
 
 
@@ -125,6 +131,7 @@ def plan_network_delete(docker: DockerService, net: Network) -> DeletePlan | Ref
         command=_remove,
         success_message=f"Removed network {escape(net.name)}",
         force_default=True if has_endpoints else None,
+        force_label="Disconnect attached containers first",
     )
 
 

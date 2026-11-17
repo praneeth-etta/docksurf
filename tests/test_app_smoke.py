@@ -28,6 +28,7 @@ from docksurf_py.tui.ids import (
     BOTTOM_BAR_ID,
     BTN_CANCEL_ID,
     BTN_CONFIRM_ID,
+    CONFIRM_FORCE_CHECKBOX_ID,
     LIST_PANEL_ID,
     PRUNE_PREVIEW_ID,
     PRUNE_TARGETS_ID,
@@ -234,6 +235,70 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
                 lambda: any(c[:2] == ("remove_container", "db") for c in svc.calls),
                 3.0,
             )
+
+    async def _open_delete_dialog(self, app, pilot, name="db"):
+        table = await _ready(app, pilot)
+        _move_to(app, table, name)
+        await pilot.pause()
+        await pilot.press("d")
+        await wait_until(lambda: _has(app, ConfirmDialog), 2.0)
+
+    async def test_the_confirm_dialog_opens_on_no_so_enter_cancels(self) -> None:
+        app, svc = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await self._open_delete_dialog(app, pilot)
+            focused = app.focused
+            self.assertIsNotNone(focused)
+            self.assertEqual(focused.id, BTN_CANCEL_ID)
+            await pilot.press("enter")
+            await wait_until(lambda: not _has(app, ConfirmDialog), 2.0)
+            await pilot.pause(0.2)
+            self.assertFalse(any(c[0] == "remove_container" for c in svc.calls))
+
+    async def test_n_and_escape_cancel_the_confirm_dialog(self) -> None:
+        for key in ("n", "escape"):
+            app, svc = _app()
+            async with app.run_test(size=(160, 40)) as pilot:
+                await self._open_delete_dialog(app, pilot)
+                await pilot.press(key)
+                await wait_until(lambda: not _has(app, ConfirmDialog), 2.0)
+                await pilot.pause(0.2)
+                self.assertFalse(
+                    any(c[0] == "remove_container" for c in svc.calls), key
+                )
+
+    async def test_y_confirms_with_force_pre_checked_for_a_running_container(
+        self,
+    ) -> None:
+        app, svc = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await self._open_delete_dialog(app, pilot, "web")
+            await pilot.press("y")
+            await wait_until(
+                lambda: ("remove_container", "web", True) in svc.calls, 3.0
+            )
+
+    async def test_space_on_the_force_toggle_clears_force(self) -> None:
+        app, svc = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await self._open_delete_dialog(app, pilot, "web")
+            await pilot.press("tab")  # No -> wraps to the Force toggle
+            await pilot.pause()
+            self.assertEqual(app.focused.id, CONFIRM_FORCE_CHECKBOX_ID)
+            await pilot.press("space")
+            await pilot.press("y")
+            await wait_until(
+                lambda: ("remove_container", "web", False) in svc.calls, 3.0
+            )
+
+    async def test_the_confirm_buttons_show_their_keys(self) -> None:
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await self._open_delete_dialog(app, pilot)
+            yes = app.screen.query_one(f"#{BTN_CONFIRM_ID}")
+            no = app.screen.query_one(f"#{BTN_CANCEL_ID}")
+            self.assertEqual(str(yes.label), "Delete [y]")
+            self.assertEqual(str(no.label), "No [n]")
 
     async def test_space_marks_a_row_and_escape_clears_it(self) -> None:
         app, _ = _app()

@@ -113,4 +113,4 @@ The side column streams the focused container's logs (or a Compose project's, me
 | `?`       | Help (leads with these keys)                                     |
 | `esc`     | Back                                                             |
 
-Confirmations (delete, Compose down, service rebuild, prune) can each be switched off under `[confirm]` in `config.toml`.
+Confirmations (delete, Compose down, service rebuild, prune) can each be switched off under `[confirm]` in `config.toml`. In a confirmation box, `y` confirms and `n` or `Esc` cancels; **No** is focused when it opens, so a stray `Enter` never deletes anything.
