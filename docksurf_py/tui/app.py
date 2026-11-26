@@ -979,7 +979,7 @@ class DockSurfApp(
         return help_rows(self.BINDINGS)
 
     def action_show_whale(self) -> None:
-        self.push_screen(WhaleScreen())
+        self.push_screen(WhaleScreen(self._view.palette))
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:

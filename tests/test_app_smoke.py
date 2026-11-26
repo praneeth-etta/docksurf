@@ -42,6 +42,7 @@ from docksurf_py.tui.widgets import (
     HelpScreen,
     InspectScreen,
     PruneScreen,
+    WhaleScreen,
 )
 from tests.helpers import (
     _CONNECTED_STATE,
@@ -330,6 +331,16 @@ class ModalTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press("escape")
             await wait_until(lambda: not _has(app, InspectScreen), 2.0)
             await wait_until(lambda: table.has_focus, 2.0)
+
+    async def test_the_whale_opens_on_tilde_and_closes_on_escape_or_tilde(self) -> None:
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            for closer in ("escape", "tilde"):
+                await pilot.press("tilde")
+                await wait_until(lambda: _has(app, WhaleScreen), 2.0)
+                await pilot.press(closer)
+                await wait_until(lambda: not _has(app, WhaleScreen), 2.0)
 
     async def test_a_picker_modal_with_focus_opens_and_closes(self) -> None:
         """Focus moving inside a modal reaches the app's focus handler, which must
