@@ -107,7 +107,14 @@ def project_location(project: ComposeProject, home: str | None = None) -> str:
     when it isn't a default compose file name."""
     home = home if home is not None else str(Path.home())
     where = project.working_dir
-    if where and home and (where == home or where.startswith(home + os.sep)):
+    # Compose labels carry the daemon host's path style, which may not be this
+    # machine's `os.sep`, so accept either separator after the home prefix.
+    if (
+        where
+        and home
+        and where.startswith(home)
+        and where[len(home) : len(home) + 1] in ("", "/", "\\")
+    ):
         where = "~" + where[len(home) :]
     config = (
         os.path.basename(project.config_files.split(",")[0].strip())
