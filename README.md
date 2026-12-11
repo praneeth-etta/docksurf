@@ -2,8 +2,9 @@
 
 A keyboard-driven terminal UI for visualising and managing Docker resources like containers, images, volumes, and networks. Compose-aware and live: it reacts to Docker events on its own and streams real time resource usage, so you're observing, not polling. No GUI, no browser tab.
 
-
 ![docksurf's container tab](https://raw.githubusercontent.com/praneeth-etta/docksurf/main/docksurf-container-tab.png)
+
+*The Containers tab: Compose projects as a collapsible tree, a detail card, live stats and logs for the focused container.*
 
 **Docs:** [Quickstart](https://github.com/praneeth-etta/docksurf/blob/main/QUICKSTART.md) · [Full keybindings reference](https://github.com/praneeth-etta/docksurf/blob/main/KEYBINDINGS.md) · [Changelog](https://github.com/praneeth-etta/docksurf/blob/main/CHANGELOG.md)
 
@@ -29,6 +30,7 @@ A keyboard-driven terminal UI for visualising and managing Docker resources like
 
 ## Requirements
 
+- Python 3.11+ (not needed for the standalone binaries)
 - A reachable Docker daemon (local, or a remote one via `docker context`)
 - The `docker` CLI on `PATH` only needed for exec-shell (`e`/`E`), Compose project actions (`ctrl+u`/`ctrl+k`), and file copy (`C`); everything else uses the SDK. DockSurf degrades gracefully if it's absent.
 
@@ -39,7 +41,7 @@ pip install docksurf
 docksurf
 ```
 
-Or without installing: `uvx docksurf`. Standalone binaries (no Python required) are on the [latest release](https://github.com/praneeth-etta/docksurf/releases/latest) releases are published via a tagged GitHub Actions workflow using PyPI Trusted Publishing (OIDC, no stored credentials).
+Or without installing: `uvx docksurf`. Standalone binaries (no Python required) are on the [latest release](https://github.com/praneeth-etta/docksurf/releases/latest). Releases are published by a tagged GitHub Actions workflow using PyPI Trusted Publishing (OIDC, no stored credentials).
 
 Full install options (pip/uvx/binary/source) and a first run in under 2 minutes: see [QUICKSTART.md](https://github.com/praneeth-etta/docksurf/blob/main/QUICKSTART.md).
 
@@ -74,6 +76,7 @@ Launch `docksurf` and you land on the Containers tab, cursor on the first row.
 | `w`            | Disk usage (`docker system df`)                           |
 | `D`            | Switch Docker context                                     |
 | `M`            | Cycle theme                                               |
+| `~`            | A whale                                                   |
 | `q`            | Quit                                                      |
 
 Full per-tab reference (logs keys, Compose header behaviour, everything else): [KEYBINDINGS.md](https://github.com/praneeth-etta/docksurf/blob/main/KEYBINDINGS.md).
@@ -90,7 +93,11 @@ The screen is a top bar (tab counts, what's up/down/failed, connection), the lis
 
 **Networks** — grouped into *Compose projects*, *Other* and *Built-in* (which can't be deleted). Columns: name, driver, scope, subnet and container count. The card shows driver, scope, subnet and gateway; a topology diagram and an endpoints panel show each attached container's IP/MAC. Create networks (`+`) and connect/disconnect containers (`v`/`m`).
 
-**Prune** (`P`, from any tab) — a full-screen view of what Docker could reclaim. Pick targets with `space`/`a` (`S` ticks every safe one), preview the exact items, narrow by age with `A`, and `enter` to prune; it opens on the volumes target when your cursor is on the Orphaned group.
+**Prune** (`P`, from any tab) — a full-screen view of what Docker could reclaim. The top panel is `docker system df` as bars (images, build cache, volumes, containers) with the reclaimable share highlighted. Pick targets with `space`/`a` (`S` ticks every safe one), each tagged with its risk (safe / re-pull needed / data loss); preview the exact items on the right, narrow by age with `A`, and `enter` to prune. A strip at the bottom shows what's selected and roughly how much it frees. Risky targets start unticked, and it opens on the volumes target when your cursor is on the Orphaned group.
+
+![docksurf's prune screen](https://raw.githubusercontent.com/praneeth-etta/docksurf/main/docksurf-prune-screen.png)
+
+*The Prune screen on the orphaned-volumes target: disk usage, the six targets with their risk, and a per-item preview. Anonymous volumes are pre-ticked; named ones (with their Compose project) stay unticked.*
 
 ## Configuration
 
