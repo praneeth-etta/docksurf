@@ -1,6 +1,6 @@
 [project]
 name = "docksurf"
-version = "0.3.1"
+version = "1.0.0"
 description = "Live, keyboard-driven terminal UI for Docker: Compose-aware, real-time stats, zero polling — manage containers, images, volumes, and networks without leaving the terminal"
 readme = "README.md"
 license = "MIT"
@@ -14,7 +14,7 @@ maintainers = [
 ]
 keywords = ["docker", "tui", "terminal", "textual", "containers", "devtools"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Intended Audience :: System Administrators",
@@ -83,3 +83,17 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["docksurf_py"]
+
+# The sdist is an allowlist: hatchling otherwise packs every file that isn't
+# git-ignored, which pulled in screenshots, uv.lock, CLAUDE.md, CI config and any
+# untracked scratch file. The wheel above only ever contains docksurf_py.
+[tool.hatch.build.targets.sdist]
+include = [
+    "/docksurf_py",
+    "/tests",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/KEYBINDINGS.md",
+    "/QUICKSTART.md",
+    "/LICENSE",
+]

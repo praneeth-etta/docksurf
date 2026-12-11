@@ -3,13 +3,74 @@
 All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/) — with
-the caveat that pre-1.0 (`0.x`) minor bumps may still include breaking changes.
+and this project adheres to [Semantic Versioning](https://semver.org/).
+Releases before 1.0.0 (`0.x`) could include breaking changes in minor bumps.
 
 **Versioning convention:** bump `version` in `pyproject.toml`, move the
 `[Unreleased]` entries below into a new `## [x.y.z] - YYYY-MM-DD` section,
 commit, then tag the commit `vx.y.z` and push the tag — that triggers the
 PyPI publish workflow.
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-11
+
+DockSurf's look and feel is rebuilt ("Tide"). A side column now follows your
+selection, Prune is a full screen, and every tab has groups, filters and its own
+live panels.
+
+### Upgrade notes
+- `l` now opens the full-view logs and `z` hides the side column. `z` used to
+  expand the log pane. `Esc` backs out one level at a time.
+- The Containers columns are now Name, State, Uptime, Ports, Image. The per-row
+  CPU/MEM columns are gone; the live panel shows them for the focused container.
+- Only three themes remain. If your saved theme was one of the old ones, you
+  land on the new default, Tide.
+- Prune is a full screen (`P`) instead of the old five-button dialog.
+
+### Added
+- **A side column that follows your selection.** Move down the list and the detail
+  card, live CPU/memory/network/block-I/O sparklines and the focused container's
+  logs update on their own (`[ui] side_logs`, on by default). Each tab adds its
+  own panels: image layers, a volume's "safe to delete" and disk-usage panels,
+  and a network's topology and endpoints.
+- **Groups and filters.** Volumes group into In Use / Orphaned, and networks
+  into Compose projects / Other / Built-in. `F` cycles status chips: running /
+  stopped / failed for containers, in use / unused / dangling for images. New
+  columns cover container ports and state, image status and a shortened
+  registry name, volume project and size, and network subnet and container count.
+- **Jump to related.** Press `enter` on an image, volume or network to go to the
+  container(s) using it.
+- **Fits small terminals.** Below 120×30 a compact layout takes over, and `z`
+  shows the side panels as an overlay.
+- **Full-screen Prune (`P`).** See disk usage, pick from six targets (stopped
+  containers, dangling images, unused images, unused networks, orphaned volumes,
+  build cache), preview exactly what would go, and narrow by age (all / 7d / 30d).
+- **A clearer help screen (`?`).** The active tab's keys come first, `/` filters,
+  and destructive keys are in red.
+- **Three themes** — Tide (the new default), Forest and Abyss — cycled with `M`
+  and remembered across runs.
+- A whale, on `~`.
+
+### Changed
+- Confirmation boxes (delete, Compose down, rebuild, prune): `y` confirms, `n`
+  or `Esc` cancels, and **No** is focused when the box opens, so `Enter` never
+  confirms by accident. Buttons show their key (`Delete [y]`, `No [n]`), and the
+  Force checkbox now says what it does.
+
+### Removed
+- The old themes (`nightcity`, `linen`, `sakura`, `ansi-dark`, `ansi-light`).
+- The old header, footer and status bar, replaced by the new top and bottom bars.
+
+### Fixed
+- Container status, including health (starting → healthy/unhealthy), now updates
+  on its own, with no need to press `r`.
+- DockSurf reopens on the tab you left, with its table focused, instead of
+  always starting on Containers.
+- The space freed by deleting marked images is no longer overstated. It counts
+  only what Docker would actually reclaim, leaving out layers shared with images
+  you keep, and says "frees at least" when several images are marked. It shows
+  `computing…` for a few seconds on a large daemon while Docker works it out.
 
 ## [0.3.1] - 2026-07-23
 
