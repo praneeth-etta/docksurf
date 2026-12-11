@@ -65,7 +65,7 @@ jobs:
           - os: windows-latest
             asset_name: docksurf-windows-x86_64.exe
             built_name: docksurf.exe
-          - os: macos-14
+          - os: macos-latest
             asset_name: docksurf-macos-arm64
             built_name: docksurf
     runs-on: ${{ matrix.os }}
