@@ -6,13 +6,13 @@ import logging
 from rich.markup import escape
 from textual import work
 
-from docksurf_py.tui.actions.common import _Base
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.widgets import ContainerPickerScreen
 
 logger = logging.getLogger(__name__)
 
 
-class ContextActionHandler(_Base):
+class ContextActionHandler(MixinBase):
     """`D` — list and switch Docker contexts in-app.
 
     Never calls `docker context use`/`ContextAPI.set_current_context` (that

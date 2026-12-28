@@ -142,7 +142,7 @@ class OpenInBrowserTests(unittest.TestCase):
 
     def test_wsl_with_explorer_shells_to_explorer_exe(self) -> None:
         with (
-            patch("docksurf_py.tui.actions.container._is_wsl", return_value=True),
+            patch("docksurf_py.tui.actions.container.is_wsl", return_value=True),
             patch(
                 "docksurf_py.tui.actions.container.shutil.which",
                 return_value="/mnt/c/Windows/explorer.exe",
@@ -162,7 +162,7 @@ class OpenInBrowserTests(unittest.TestCase):
 
     def test_non_wsl_falls_back_to_webbrowser(self) -> None:
         with (
-            patch("docksurf_py.tui.actions.container._is_wsl", return_value=False),
+            patch("docksurf_py.tui.actions.container.is_wsl", return_value=False),
             patch("docksurf_py.tui.actions.container.subprocess.run") as run,
             patch(
                 "docksurf_py.tui.actions.container.webbrowser.open", return_value=True
@@ -175,7 +175,7 @@ class OpenInBrowserTests(unittest.TestCase):
 
     def test_wsl_without_explorer_falls_back_to_webbrowser(self) -> None:
         with (
-            patch("docksurf_py.tui.actions.container._is_wsl", return_value=True),
+            patch("docksurf_py.tui.actions.container.is_wsl", return_value=True),
             patch("docksurf_py.tui.actions.container.shutil.which", return_value=None),
             patch(
                 "docksurf_py.tui.actions.container.webbrowser.open", return_value=True
@@ -187,7 +187,7 @@ class OpenInBrowserTests(unittest.TestCase):
 
     def test_explorer_launch_failure_returns_false(self) -> None:
         with (
-            patch("docksurf_py.tui.actions.container._is_wsl", return_value=True),
+            patch("docksurf_py.tui.actions.container.is_wsl", return_value=True),
             patch(
                 "docksurf_py.tui.actions.container.shutil.which",
                 return_value="/mnt/c/Windows/explorer.exe",
@@ -246,7 +246,7 @@ class SubprocessTimeoutTests(unittest.TestCase):
 
     def test_hung_explorer_returns_false(self) -> None:
         with (
-            patch("docksurf_py.tui.actions.container._is_wsl", return_value=True),
+            patch("docksurf_py.tui.actions.container.is_wsl", return_value=True),
             patch(
                 "docksurf_py.tui.actions.container.shutil.which",
                 return_value="/mnt/c/Windows/explorer.exe",

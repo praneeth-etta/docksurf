@@ -3,9 +3,9 @@
 
    Sections:
      1. Layout (frame, panels, tables)
-     2. Overlays & overlays
-     3. ConfirmDialog  (migrated from widgets.py DEFAULT_CSS)
-     4. LogPane        (migrated from widgets.py DEFAULT_CSS)
+     2. Overlays
+     3. ConfirmDialog
+     4. LogPane
    ========================================================================= */
 
 
@@ -79,7 +79,7 @@ BottomBar {
 }
 
 /* Min widths are deliberately small so 80 columns stays usable; the real
-   narrow-terminal layout is the compact mode (phase 06). */
+   narrow-terminal layout is the compact mode. */
 #list-panel {
     width: 2fr;
     min-width: 40;

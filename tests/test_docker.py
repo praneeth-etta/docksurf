@@ -23,8 +23,7 @@ def _fake_sdk() -> MagicMock:
     sdk = MagicMock()
     # get_containers()/get_images() (docker/fetcher.py) call the low-level API
     # directly (raw list summary, no per-container inspect) rather than the
-    # high-level containers.list()/images.list() wrappers — see
-    # PATCH_WORK.md P-1/P-2.
+    # high-level containers.list()/images.list() wrappers.
     sdk.api.containers.return_value = []
     sdk.api.images.return_value = []
     sdk.volumes.list.return_value = []
@@ -116,7 +115,7 @@ class MarkDisconnectedTests(unittest.TestCase):
         self.assertFalse(client.is_connected)
         self.assertIsNone(client._sdk)
         self.assertIsNone(client._fetcher)
-        # PATCH_WORK.md P-3: the discarded fetcher's pool must be shut down,
+        # The discarded fetcher's pool must be shut down,
         # not just dropped, or its idle worker threads linger until process exit.
         self.assertTrue(old_fetcher._pool._shutdown)
 
@@ -277,7 +276,7 @@ class SwitchContextTests(unittest.TestCase):
             result = client.switch_context("remote")
 
         self.assertTrue(result.ok)
-        # PATCH_WORK.md P-3: the pool belonging to the fetcher we just
+        # The pool belonging to the fetcher we just
         # replaced must be shut down, not orphaned.
         self.assertTrue(old_fetcher._pool._shutdown)
         self.assertIsNot(client._fetcher, old_fetcher)
@@ -318,7 +317,7 @@ class SwitchContextTests(unittest.TestCase):
         # The working connection from before the failed switch is untouched.
         self.assertTrue(client.is_connected)
         self.assertIs(client._sdk, fake_sdk)
-        # PATCH_WORK.md P-3: a failed switch must not close the still-in-use
+        # A failed switch must not close the still-in-use
         # fetcher's pool — closing before confirming the new client works
         # would leave the working connection with a dead pool.
         self.assertFalse(client._fetcher._pool._shutdown)
@@ -485,7 +484,7 @@ class SdkClientPoolSizeTests(unittest.TestCase):
     """Every SDK client builder sets `max_pool_size` above docker-py's
     default of 10, so the snapshot fetch's concurrent fan-out (plus any
     concurrent streams/lazy detail fetches) rides pooled connections instead
-    of churning sockets past the pool limit (PATCH_WORK.md P-4)."""
+    of churning sockets past the pool limit."""
 
     def test_default_socket_path_passes_pool_size_to_from_env(self) -> None:
         from docksurf_py.core.docker import context
@@ -738,7 +737,7 @@ class ContainerTopTests(unittest.TestCase):
 
 class ContainerDetailTests(unittest.TestCase):
     """`container_detail` is the lazy per-selection fetch for fields
-    `get_containers()` no longer inspects eagerly (PATCH_WORK.md P-1)."""
+    `get_containers()` no longer inspects eagerly."""
 
     def _client(self) -> DockerClient:
         client = DockerClient()
@@ -985,7 +984,7 @@ class VolumeWriteTests(unittest.TestCase):
 
 
 class SystemDfTests(unittest.TestCase):
-    """Regression (BF-2): `system_df` must not raise into its `@work` caller
+    """Regression: `system_df` must not raise into its `@work` caller
     when the daemon dies mid-call — mirrors `volume_sizes`'s try/except shape."""
 
     def _client(self) -> DockerClient:

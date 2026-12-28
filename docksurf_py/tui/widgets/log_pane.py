@@ -259,7 +259,6 @@ class LogPane(Widget):
 
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = expanded
-        self.set_class(expanded, "expanded")
         self._update_header()
 
     def focus_view(self) -> None:

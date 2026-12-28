@@ -27,6 +27,48 @@ _AGE_UNITS = (
 )
 
 
+_DURATION_UNITS: dict[str, tuple[str, int]] = {
+    "second": ("s", 1),
+    "minute": ("m", 60),
+    "hour": ("h", 3600),
+    "day": ("d", 86400),
+    "week": ("w", 604800),
+    "month": ("mo", 2592000),
+    "year": ("y", 31536000),
+}
+_DURATION_RE = re.compile(
+    r"(?P<n>\d+|an?|about an?|less than a)\s+(?P<unit>second|minute|hour|day|week"
+    r"|month|year)s?",
+    re.IGNORECASE,
+)
+_WORD_COUNT = {"a": 1, "an": 1}
+
+
+def parse_age(status: str) -> tuple[int, str] | None:
+    """`(seconds, compact text)` from a summary `Status` such as
+    `Up 3 hours (healthy)` or `Exited (137) 14 minutes ago`, or None when the
+    text has no duration (`Created`)."""
+    match = _DURATION_RE.search(status)
+    if match is None:
+        return None
+    raw = match["n"].lower()
+    if raw.startswith("less than"):
+        return 0, "<1s"
+    count = int(raw) if raw.isdigit() else _WORD_COUNT.get(raw.split()[-1], 1)
+    suffix, per = _DURATION_UNITS[match["unit"].lower()]
+    return count * per, f"{count}{suffix}"
+
+
+def parse_docker_duration(text: str) -> int | None:
+    """Seconds in a string that is only a duration ("5 hours ago", "About an
+    hour ago"), or None when it isn't one."""
+    bare = text.strip().removesuffix(" ago")
+    if not _DURATION_RE.fullmatch(bare):
+        return None
+    parsed = parse_age(bare)
+    return parsed[0] if parsed else None
+
+
 def _format_age(diff: int) -> str:
     """Format a second delta as a short relative-age string."""
     if diff < 0:

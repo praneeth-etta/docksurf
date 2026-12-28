@@ -21,7 +21,8 @@ from docksurf_py.core.state.ops import (
 )
 from docksurf_py.core.state.tables import RowGroup, row_key
 from docksurf_py.core.types import TabID
-from docksurf_py.tui.actions.common import _Base, _display_name
+from docksurf_py.tui.actions.common import _display_name
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.widgets import ConfirmDialog
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ logger = logging.getLogger(__name__)
 _DELETE_GROUP = "delete"
 
 
-class ResourceDeletionHandler(_Base):
+class ResourceDeletionHandler(MixinBase):
     """Confirmation dialogs and dispatched remove calls for all resource types.
 
     Per-resource behavior (the confirm message, force-flag logic, and any

@@ -220,7 +220,6 @@ class TestState(unittest.TestCase):
         self.assertEqual(
             s.unknown_sizes, 1
         )  # the anonymous volume; networks have no size
-        self.assertTrue(s.has_data_loss)
 
     def test_image_counts_only_when_every_tag_is_ticked(self) -> None:
         first, second = self.state.visible(UNUSED_IMAGES)
@@ -240,7 +239,7 @@ class TestState(unittest.TestCase):
         self.assertEqual(self.state.selected_bytes(UNUSED_IMAGES), 200)
 
     def test_reconcile_keeps_user_ticks_and_defaults_new_items(self) -> None:
-        self.state.select_none(CONTAINERS)
+        self.state.toggle_target(CONTAINERS)
         snap = _snapshot()
         snap.containers.append(
             replace(make_container("newer", running=False), exited_hint="1 day ago")

@@ -71,6 +71,14 @@ _COMPOSE_TIMEOUT = 10 * 60  # down/stop/start/restart, with per-service grace pe
 _COMPOSE_CONFIG_TIMEOUT = 60  # only parses local files
 
 
+def _compose_command(project: str, config_files: str) -> list[str]:
+    """`docker compose [-f file]... -p project`, ready for a verb."""
+    cmd = ["docker", "compose"]
+    for config_file in filter(None, config_files.split(",")):
+        cmd += ["-f", config_file.strip()]
+    return [*cmd, "-p", project]
+
+
 def _merge_with_stale(
     partial: DockerSnapshot, errors: dict[str, Exception], stale: DockerSnapshot
 ) -> DockerSnapshot:
@@ -754,10 +762,7 @@ class DockerClient:
 
         cwd: str | None = None
         if verb == "up":
-            cmd = ["docker", "compose"]
-            for config_file in filter(None, config_files.split(",")):
-                cmd += ["-f", config_file.strip()]
-            cmd += ["-p", project, "up", "-d"]
+            cmd = [*_compose_command(project, config_files), "up", "-d"]
             cwd = working_dir or None
         else:
             cmd = ["docker", "compose", "-p", project, verb]
@@ -811,10 +816,7 @@ class DockerClient:
             logger.warning("compose config aborted — docker CLI not found on PATH")
             return None
 
-        cmd = ["docker", "compose"]
-        for config_file in filter(None, config_files.split(",")):
-            cmd += ["-f", config_file.strip()]
-        cmd += ["-p", project, "config", "--format", "json"]
+        cmd = [*_compose_command(project, config_files), "config", "--format", "json"]
 
         try:
             result = subprocess.run(
@@ -868,10 +870,8 @@ class DockerClient:
         BuildKit output stays line-oriented and streams cleanly into an
         append-only log view.
         """
-        cmd = ["docker", "compose"]
-        for config_file in filter(None, config_files.split(",")):
-            cmd += ["-f", config_file.strip()]
-        cmd += ["-p", project, "up", "-d", "--build", "--no-deps", service]
+        cmd = [*_compose_command(project, config_files), "up", "-d", "--build"]
+        cmd += ["--no-deps", service]
         env = {**os.environ, "BUILDKIT_PROGRESS": "plain"}
         return ComposeBuildStream(cmd, cwd=working_dir or None, env=env)
 
@@ -882,8 +882,8 @@ class DockerClient:
     ) -> CommandResult:
         """Run `op` against the SDK client, classifying any raised exception
         into a `CommandResult.failure`. `op` builds its own success result —
-        this is the primitive `_run_management_command` and the prune methods
-        (which need to report counts/space reclaimed) both sit on top of.
+        this is the primitive `_run_management_command` and `prune_build_cache`
+        (which needs to report counts/space reclaimed) both sit on top of.
         """
         sdk = self._sdk
         if not sdk:

@@ -6,10 +6,10 @@ from textual.widgets import DataTable, TabbedContent
 
 from docksurf_py.core.models import ComposeProject, Container
 from docksurf_py.core.types import TabID
-from docksurf_py.tui.renderer.common import _Base
+from docksurf_py.tui.base import MixinBase
 
 
-class ResourceFocusResolver(_Base):
+class ResourceFocusResolver(MixinBase):
     """Maps the active tab + cursor row to the concrete resource object."""
 
     def _get_focused_resource(self, tab_id: TabID) -> Any | None:
@@ -58,10 +58,4 @@ class ResourceFocusResolver(_Base):
         members = [c for c in self.snapshot.containers if c.compose_project == name]
         if not members:
             return None
-        first = members[0]
-        return ComposeProject(
-            name=name,
-            containers=members,
-            config_files=first.compose_config_files,
-            working_dir=first.compose_working_dir,
-        )
+        return ComposeProject.from_members(name, members)

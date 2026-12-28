@@ -94,16 +94,11 @@ class Container:
     mounts: list[str]
     networks: list[str]
     created: str
-    env: list[str]
     labels: dict[str, str]
-    started_at: str
-    restart_count: int
-    health_log: list[HealthProbe]
     # Coarse "how long has this been up" text parsed straight from the list
     # summary's Status field (e.g. "5 minutes"), blank when not running.
-    # `started_at` (the precise StartedAt timestamp `format_uptime` needs) is
-    # only in a full inspect, so the table shows this instead of paying for
-    # one — see `docker/fetcher.py`'s `_build_container_from_summary`.
+    # The precise StartedAt timestamp is only in a full inspect
+    # (`ContainerDetail.started_at`), so the table shows this instead.
     uptime_hint: str = ""
     # How long ago it stopped, as Docker words it in the list summary ("5 hours
     # ago", from `Exited (0) 5 hours ago`); blank while running or never run.
@@ -198,13 +193,12 @@ class Volume:
 class NetworkEndpoint:
     """One container attached to a network (from `Network.attrs["Containers"]`).
 
-    `ipv4`/`ipv6`/`mac` are the container's address *within this network*;
+    `ipv4`/`mac` are the container's address *within this network*;
     any of them may be empty depending on the network's driver/config.
     """
 
     container_name: str
     ipv4: str = ""
-    ipv6: str = ""
     mac: str = ""
 
 
@@ -244,6 +238,18 @@ class ComposeProject:
     config_files: str
     working_dir: str
 
+    @classmethod
+    def from_members(cls, name: str, members: list[Container]) -> "ComposeProject":
+        """The config-file and working-dir labels are identical across a
+        project's containers, so they come from the first."""
+        first = members[0]
+        return cls(
+            name=name,
+            containers=members,
+            config_files=first.compose_config_files,
+            working_dir=first.compose_working_dir,
+        )
+
     @property
     def total_count(self) -> int:
         return len(self.containers)
@@ -251,10 +257,6 @@ class ComposeProject:
     @property
     def running_count(self) -> int:
         return sum(1 for c in self.containers if c.running)
-
-    @property
-    def all_running(self) -> bool:
-        return bool(self.containers) and self.running_count == self.total_count
 
 
 @dataclass(slots=True, frozen=True)

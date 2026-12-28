@@ -16,7 +16,6 @@ from docksurf_py.core.models import (
     CommandErrorKind,
     ComposeProject,
     Container,
-    HealthProbe,
 )
 from docksurf_py.core.state.tables import group_by_project
 
@@ -30,9 +29,6 @@ def make_container(
     config_files: str = "",
     working_dir: str = "",
     health: str = "",
-    started_at: str = "",
-    restart_count: int = 0,
-    health_log: list[HealthProbe] | None = None,
 ) -> Container:
     labels: dict[str, str] = {}
     if project:
@@ -54,11 +50,7 @@ def make_container(
         mounts=[],
         networks=[],
         created="",
-        env=[],
         labels=labels,
-        started_at=started_at,
-        restart_count=restart_count,
-        health_log=health_log or [],
     )
 
 
@@ -97,16 +89,6 @@ class ComposeProjectTests(unittest.TestCase):
         )
         self.assertEqual(project.total_count, 2)
         self.assertEqual(project.running_count, 1)
-        self.assertFalse(project.all_running)
-
-    def test_all_running_true_when_every_container_up(self) -> None:
-        project = ComposeProject(
-            name="myapp",
-            containers=[make_container("web", running=True, project="myapp")],
-            config_files="",
-            working_dir="",
-        )
-        self.assertTrue(project.all_running)
 
 
 class GroupByProjectTests(unittest.TestCase):

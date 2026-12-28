@@ -24,13 +24,13 @@ from docksurf_py.core.state.tables import RowGroup
 from docksurf_py.core.types import (
     TabID,
 )
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.ids import (
     DETAIL_PANE_ID,
     ENDPOINTS_PANEL_ID,
     SAFE_DELETE_PANEL_ID,
     TOPOLOGY_PANEL_ID,
 )
-from docksurf_py.tui.renderer.common import _Base
 from docksurf_py.tui.widgets import (
     DetailPane,
     EndpointsPanel,
@@ -39,7 +39,7 @@ from docksurf_py.tui.widgets import (
 )
 
 
-class DetailPaneRenderer(_Base):
+class DetailPaneRenderer(MixinBase):
     """Formats and pushes resource details into the side pane on row highlight."""
 
     def _show_container_details(self, pane: DetailPane, row: int) -> None:

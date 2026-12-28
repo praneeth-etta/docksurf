@@ -1,7 +1,7 @@
 """Unit tests for DockerResourceFetcher's fetch-path shape: building
 containers from the `/containers/json` list summary alone (no per-container
-inspect — PATCH_WORK.md P-1), the images tab's inspect-free listing, and
-`fetch_snapshot`'s single shared image listing (P-2)."""
+inspect, the images tab's inspect-free listing, and
+`fetch_snapshot`'s single shared image listing."""
 
 import unittest
 from unittest.mock import MagicMock
@@ -263,7 +263,7 @@ class ImagesNoInspectTests(unittest.TestCase):
 class SharedImageListingTests(unittest.TestCase):
     """`fetch_snapshot` fetches `/images/json` once and shares it with both
     `get_containers` (tag resolution) and `get_images`, instead of each
-    fetching it separately (PATCH_WORK.md P-2)."""
+    fetching it separately."""
 
     def test_fetch_snapshot_lists_images_only_once(self) -> None:
         sdk = MagicMock()
@@ -285,7 +285,7 @@ class SharedImageListingTests(unittest.TestCase):
 
 
 class FetchPoolLifecycleTests(unittest.TestCase):
-    """The fetch pool (PATCH_WORK.md P-3) is hoisted into __init__ and reused
+    """The fetch pool is hoisted into __init__ and reused
     across calls instead of being built and torn down per fetch_snapshot()."""
 
     def _sdk(self) -> MagicMock:

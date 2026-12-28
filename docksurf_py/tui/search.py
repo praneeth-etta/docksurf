@@ -4,26 +4,16 @@ search.py — Live filter bar mixin.
 ResourceSearchController is a mixin class that composes into DockSurfApp.
 """
 
-from typing import TYPE_CHECKING
-
 from textual.timer import Timer
 from textual.widgets import DataTable, Input, TabbedContent
 
 from docksurf_py.core.state.view import LayoutMode
 from docksurf_py.core.types import TabID
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.ids import SEARCH_BAR_ID
 
-if TYPE_CHECKING:
-    from docksurf_py.tui.app import AppContext
 
-    _Base = AppContext
-else:
-    # Real runtime base is `object` — `AppContext` only exists for mypy to
-    # check these mixins' bodies against; see app.py's `AppContext` docstring.
-    _Base = object
-
-
-class ResourceSearchController(_Base):
+class ResourceSearchController(MixinBase):
     """Focuses, leaves, and applies the inline filter across all resource tabs.
 
     `on_search_changed`/`on_search_escape` are plain methods, not `@on`-

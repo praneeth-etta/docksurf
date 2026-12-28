@@ -5,7 +5,7 @@ import logging
 from rich.markup import escape
 from rich.table import Table
 from textual import work
-from textual.widgets import DataTable, TabbedContent
+from textual.widgets import TabbedContent
 
 from docksurf_py.core.docker import format_size, split_image_ref
 from docksurf_py.core.models import CommandResult, Image, ImageLayer, ImagePlatform
@@ -13,10 +13,10 @@ from docksurf_py.core.render.images import layers_summary, layers_title
 from docksurf_py.core.render.palette import fg
 from docksurf_py.core.state.tables import row_key
 from docksurf_py.core.types import TabID
-from docksurf_py.tui.actions.common import _Base, _display_name
-from docksurf_py.tui.ids import DETAIL_PANE_ID, LAYERS_PANEL_ID
+from docksurf_py.tui.actions.common import _display_name
+from docksurf_py.tui.base import MixinBase
+from docksurf_py.tui.ids import LAYERS_PANEL_ID
 from docksurf_py.tui.widgets import (
-    DetailPane,
     LayerHistoryScreen,
     LayersPanel,
     PromptField,
@@ -63,7 +63,7 @@ def _render_layers(layers: list[ImageLayer]) -> Table:
     return table
 
 
-class ImageActionHandler(_Base):
+class ImageActionHandler(MixinBase):
     """Image-tab actions: pull (with live progress), layer history, tag, and a
     one-key mark-all-dangling convenience that feeds the existing bulk delete.
 
@@ -108,16 +108,7 @@ class ImageActionHandler(_Base):
         self._details.store_platform(image_id, platform)
         if not self._on_images_tab():
             return
-        entry = self._resource_registry[TabID.IMAGES]
-        table = self.query_one(f"#{entry.table_id}", DataTable)
-        row = table.cursor_row
-        if row is None:
-            return
-        pane = self.query_one(f"#{DETAIL_PANE_ID}", DetailPane)
-        try:
-            entry.show_details(pane, row)
-        except IndexError:
-            pass
+        self._refresh_detail_card()
 
     def _sync_image_layers(self) -> None:
         """Show the focused image's layers and fetch them if they aren't cached.

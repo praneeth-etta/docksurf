@@ -17,6 +17,8 @@ def truncate(text: str, limit: int, middle: bool = False) -> str:
     """Shorten `text` to at most `limit` chars"""
     if len(text) <= limit:
         return text
+    if limit <= 1:
+        return "…"[: max(limit, 0)]
     if not middle:
         return text[: limit - 1] + "…"
     head = limit // 2

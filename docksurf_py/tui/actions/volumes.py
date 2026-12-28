@@ -1,12 +1,11 @@
 """VolumeActionHandler — create volume, on-demand per-volume size on disk."""
 
 from textual import work
-from textual.widgets import DataTable, TabbedContent
+from textual.widgets import TabbedContent
 
 from docksurf_py.core.types import TabID
-from docksurf_py.tui.actions.common import _Base
-from docksurf_py.tui.ids import DETAIL_PANE_ID
-from docksurf_py.tui.widgets import DetailPane, PromptField, PromptScreen
+from docksurf_py.tui.base import MixinBase
+from docksurf_py.tui.widgets import PromptField, PromptScreen
 
 
 def _parse_labels(raw: str) -> dict[str, str]:
@@ -23,7 +22,7 @@ def _parse_labels(raw: str) -> dict[str, str]:
     return labels
 
 
-class VolumeActionHandler(_Base):
+class VolumeActionHandler(MixinBase):
     """Volume-tab actions: create, and on-demand per-volume size on disk."""
 
     _VOLUME_TAB_HINT = "Switch to the Volumes tab"
@@ -82,13 +81,5 @@ class VolumeActionHandler(_Base):
         # Re-render the table (Size column) and the focused volume's detail
         # pane (Size row) now that sizes are known.
         self._rerender_active_table()
-        entry = self._resource_registry[TabID.VOLUMES]
-        table = self.query_one(f"#{entry.table_id}", DataTable)
-        row = table.cursor_row
-        if row is not None:
-            pane = self.query_one(f"#{DETAIL_PANE_ID}", DetailPane)
-            try:
-                entry.show_details(pane, row)
-            except IndexError:
-                pass
+        self._refresh_detail_card()
         self.notify("Volume sizes updated")

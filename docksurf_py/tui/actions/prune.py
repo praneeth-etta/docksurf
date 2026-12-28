@@ -29,7 +29,7 @@ from docksurf_py.core.state.prune import (
 )
 from docksurf_py.core.state.tables import RowGroup
 from docksurf_py.core.types import TabID
-from docksurf_py.tui.actions.common import _Base
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.widgets import HelpScreen, PruneScreen
 from docksurf_py.tui.widgets.prune_screen import AGAIN
 
@@ -45,7 +45,7 @@ _INSPECT_KIND = {
 }
 
 
-class PruneHandler(_Base):
+class PruneHandler(MixinBase):
     """The `P` screen: what could go, what is ticked, then the run. The
     decisions live in `core.state.prune`; this mixin feeds the screen data (the
     snapshot at once, `docker system df` as it arrives) and runs the plan on a

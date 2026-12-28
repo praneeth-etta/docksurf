@@ -9,7 +9,6 @@ a mixin composed into DockSurfApp via MRO, mirroring search.py's structure.
 import logging
 import threading
 import time
-from typing import TYPE_CHECKING
 
 from rich.markup import escape
 from textual import work
@@ -24,17 +23,10 @@ from docksurf_py.core.render.observability import (
 )
 from docksurf_py.core.render.palette import fg
 from docksurf_py.core.types import TabID
+from docksurf_py.tui.actions.common import CONTAINER_TAB_HINT
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.ids import DETAIL_PANE_ID, LIVE_PANEL_ID
 from docksurf_py.tui.widgets import DetailPane, LivePanel, SystemDfScreen
-
-if TYPE_CHECKING:
-    from docksurf_py.tui.app import AppContext
-
-    _Base = AppContext
-else:
-    # Real runtime base is `object` — `AppContext` only exists for mypy to
-    # check these mixins' bodies against; see app.py's `AppContext` docstring.
-    _Base = object
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +34,7 @@ logger = logging.getLogger(__name__)
 SIDE_RETARGET_DELAY = 0.3
 
 
-class LiveStatsController(_Base):
+class LiveStatsController(MixinBase):
     """Streams stats for the focused running container; owns the `w` df screen.
 
     Follows the `LogPane` streaming pattern — a `LiveTargets.generation` counter plus
@@ -222,17 +214,11 @@ class LiveStatsController(_Base):
 
     def action_container_top(self) -> None:
         if self.query_one(TabbedContent).active != TabID.CONTAINERS:
-            self.notify(
-                "Switch to the Containers tab and select a container",
-                severity="warning",
-            )
+            self.notify(CONTAINER_TAB_HINT, severity="warning")
             return
         c = self._get_focused_container()
         if c is None:
-            self.notify(
-                "Switch to the Containers tab and select a container",
-                severity="warning",
-            )
+            self.notify(CONTAINER_TAB_HINT, severity="warning")
             return
         if not c.running:
             self.notify(f"{escape(c.name)} is not running", severity="warning")

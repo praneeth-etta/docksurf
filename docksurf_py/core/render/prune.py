@@ -498,7 +498,3 @@ def footer_markup(mode: str, confirm_on: bool, p: Palette, width: int) -> SafeMa
             [(k, brief) for k, _, brief in _BROWSE_HINTS if k in _ESSENTIAL], p
         )
     )
-
-
-def spec_for(target: str) -> TargetSpec:
-    return TARGET_BY_KEY[target]

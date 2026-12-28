@@ -75,7 +75,7 @@ class RowKeyTests(unittest.TestCase):
         self.assertEqual(row_key(_network("net")), ("network", "net"))
 
     def test_image_tags_sharing_an_id_get_distinct_keys(self) -> None:
-        # BF-3: one image with two tags is two rows; marking/deleting one tag
+        # One image with two tags is two rows; marking/deleting one tag
         # row must not affect the other.
         latest = _image("nginx", "latest")
         stable = _image("nginx", "1.27")

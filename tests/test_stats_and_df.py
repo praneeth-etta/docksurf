@@ -138,7 +138,7 @@ class ParseSystemDfTests(unittest.TestCase):
 
 class GetContainersFieldsTests(unittest.TestCase):
     """`get_containers()` now builds every field from the `/containers/json`
-    list summary alone (PATCH_WORK.md P-1) — health, exit code, and the table's
+    list summary alone — health, exit code, and the table's
     Uptime hint are parsed from the summary's human `Status` string rather
     than a per-container inspect. `env`/`health_log`/precise `started_at`/
     `restart_count` are detail-pane-only and fetched lazily instead — see

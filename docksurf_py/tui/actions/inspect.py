@@ -8,11 +8,12 @@ from textual.widgets import TabbedContent
 
 from docksurf_py.core.models import ComposeProject, Image
 from docksurf_py.core.state.tables import RowGroup, row_key
-from docksurf_py.tui.actions.common import _Base, _display_name
+from docksurf_py.tui.actions.common import _display_name
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.widgets import InspectScreen
 
 
-class InspectHandler(_Base):
+class InspectHandler(MixinBase):
     """The `docker inspect` escape hatch — full raw JSON for any resource on
     any tab, in a scrollable/searchable modal (see `InspectScreen`)."""
 

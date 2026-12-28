@@ -175,11 +175,7 @@ def _build_container_from_summary(
         ],
         networks=list((summary.get("NetworkSettings") or {}).get("Networks", {})),
         created=_unix_ts_to_iso(summary.get("Created")),
-        env=[],
         labels=summary.get("Labels") or {},
-        started_at="",
-        restart_count=0,
-        health_log=[],
         uptime_hint=_parse_uptime_hint(status, running),
         exited_hint=_parse_exited_hint(status),
     )
@@ -326,7 +322,6 @@ class DockerResourceFetcher:
                     NetworkEndpoint(
                         container_name=ep.get("Name", ""),
                         ipv4=ep.get("IPv4Address", ""),
-                        ipv6=ep.get("IPv6Address", ""),
                         mac=ep.get("MacAddress", ""),
                     )
                 )

@@ -751,7 +751,7 @@ def _bus_net(names: list[str], stopped: tuple[str, ...] = (), **kw):
         c.networks = ["dossier"]
         containers.append(c)
         if name not in stopped:
-            endpoints.append(NetworkEndpoint(name, f"172.18.0.{i + 2}/16", "", f"m{i}"))
+            endpoints.append(NetworkEndpoint(name, f"172.18.0.{i + 2}/16", f"m{i}"))
     net = Network(
         "id1234567890abcdef", "dossier", "bridge", "172.18.0.0/16", "172.18.0.1",
         "local", [], endpoints, **kw,

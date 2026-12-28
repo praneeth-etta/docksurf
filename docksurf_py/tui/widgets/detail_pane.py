@@ -49,12 +49,6 @@ class DetailPane(VerticalScroll):
         for section in card.sections:
             self._sync_section(section)
 
-    def section(self, key: str) -> Collapsible | None:
-        return self._sections.get(key)
-
-    def section_body(self, key: str) -> Static | None:
-        return self._section_bodies.get(key)
-
     def expand_section(self, key: str) -> None:
         if (section := self._sections.get(key)) is not None:
             section.collapsed = False

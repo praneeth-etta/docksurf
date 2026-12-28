@@ -1,7 +1,6 @@
 """docker/ — All system-level Docker execution lives here.
 
-Facade package: re-exports everything the single-file `docker.py` used to
-expose, so callers keep using `from docksurf_py.core.docker import X` unchanged.
+Facade package: import from `docksurf_py.core.docker`, not its submodules.
 """
 
 from docksurf_py.core.docker.client import DockerClient

@@ -1,5 +1,5 @@
-"""Unit tests for the log-viewer data path (docker.py) and render helpers
-(widgets.py) — no running app, no real Docker daemon."""
+"""Unit tests for the log-viewer data path and render helpers — no running app,
+no real Docker daemon."""
 
 import unittest
 from unittest.mock import MagicMock, PropertyMock, patch

@@ -79,7 +79,7 @@ def row_key(item: Any) -> RowKey | None:
         # `get_images()` emits one row per tag, all sharing `item.id` —
         # the tag must be part of the identity, or marking/selection
         # restore/delete on one tag row would silently affect every tag
-        # row of the same image (BF-3).
+        # row of the same image.
         return ("image", f"{item.id}|{item.repository}:{item.tag}")
     if isinstance(item, Volume):
         return ("volume", item.name)
@@ -115,15 +115,7 @@ def group_by_project(
             members = sorted(grouped[name], key=key, reverse=reverse)
         else:
             members = sorted(grouped[name], key=lambda c: c.compose_service)
-        first = members[0]
-        projects.append(
-            ComposeProject(
-                name=name,
-                containers=members,
-                config_files=first.compose_config_files,
-                working_dir=first.compose_working_dir,
-            )
-        )
+        projects.append(ComposeProject.from_members(name, members))
     return projects, standalone
 
 
