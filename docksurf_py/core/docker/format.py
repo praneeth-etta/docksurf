@@ -193,8 +193,10 @@ def _parse_system_df(raw: dict) -> SystemDf:
             kind="Local Volumes",
             total_count=len(volumes),
             active_count=sum(1 for v in volumes if _vactive(v)),
-            size_bytes=sum(_vsize(v) for v in volumes),
-            reclaimable_bytes=sum(_vsize(v) for v in volumes if not _vactive(v)),
+            size_bytes=sum(max(_vsize(v), 0) for v in volumes),
+            reclaimable_bytes=sum(
+                max(_vsize(v), 0) for v in volumes if not _vactive(v)
+            ),
         )
     )
 

@@ -38,6 +38,11 @@ EVENT_NOISE = frozenset(
 # restarts while connected.
 RETRY_SECONDS = 2.0
 
+# Quiet time that ends a burst of events, and the longest a burst that never
+# goes quiet may put off its refresh.
+DEBOUNCE_SECONDS = 0.4
+MAX_WAIT_SECONDS = 2.0
+
 
 def is_noise_event(action: str) -> bool:
     return action.split(":", 1)[0].strip() in EVENT_NOISE
@@ -64,6 +69,8 @@ class RefreshCoordinator:
         # Last connection status reported, so notices fire on real changes
         # only — not on every reconnect retry.
         self.last_status = ConnectionStatus.NOT_CONNECTED
+        # When the first event of the burst being debounced arrived.
+        self._burst_started: float | None = None
 
     def begin(self) -> bool:
         """Claim the refresh slot. False if a refresh is already running; the
@@ -82,9 +89,19 @@ class RefreshCoordinator:
             return True
         return False
 
+    def event_arrived(self, now: float) -> bool:
+        """A Docker event at monotonic time `now`. True if the caller should
+        (re)start its `DEBOUNCE_SECONDS` timer; False if the running one must be
+        left to fire, so the burst waits at most `MAX_WAIT_SECONDS`."""
+        if self._burst_started is None:
+            self._burst_started = now
+            return True
+        return now - self._burst_started + DEBOUNCE_SECONDS <= MAX_WAIT_SECONDS
+
     def events_settled(self) -> bool:
         """A debounced burst of Docker events ended. True if a refresh should
         start now; if one is already running, remember to run once more."""
+        self._burst_started = None
         if self.in_progress:
             self.pending = True
             return False

@@ -475,17 +475,18 @@ def _estimate_bytes(chosen: list[Candidate]) -> int:
     total = 0
     by_group: Counter[str] = Counter()
     group_size: dict[str, int] = {}
+    group_total: dict[str, int] = {}
     for c in chosen:
         if c.size_bytes is None:
             continue
         if c.group:
             by_group[c.group] += 1
             group_size[c.group] = c.size_bytes
+            group_total[c.group] = c.group_total
         else:
             total += c.size_bytes
     for group, n in by_group.items():
-        needed = next(c.group_total for c in chosen if c.group == group)
-        if n >= needed:
+        if n >= group_total[group]:
             total += group_size[group]
     return total
 

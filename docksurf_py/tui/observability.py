@@ -164,7 +164,7 @@ class LiveStatsController(_Base):
     def action_system_df(self) -> None:
         self.call_from_thread(self.notify, "Computing disk usage…")
         df: SystemDf = self.docker.system_df()
-        if not df.entries and not self.docker.is_connected:
+        if not df.entries:  # it failed; a real reading always has its categories
             self.call_from_thread(
                 self.notify, "Could not compute disk usage", severity="error"
             )

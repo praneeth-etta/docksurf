@@ -251,10 +251,13 @@ def marked_reclaim(
     only among the marked ones are freed too, so the sum is a floor.
     """
     marked_rows = {(i.id, i.repository, i.tag) for i in marked}
+    rows_by_id: dict[str, list[Image]] = {}
+    for image in images:
+        rows_by_id.setdefault(image.id, []).append(image)
     total = 0
     counted = 0
     for image_id in {i.id for i in marked}:
-        rows = [i for i in images if i.id == image_id]
+        rows = rows_by_id.get(image_id, [])
         if not rows:
             rows = [i for i in marked if i.id == image_id]
         if any((r.id, r.repository, r.tag) not in marked_rows for r in rows):

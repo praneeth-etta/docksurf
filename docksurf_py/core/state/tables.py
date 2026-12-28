@@ -131,7 +131,8 @@ def matches_container(c: Container, q: str) -> bool:
     return (
         q in c.name.lower()
         or q in c.image_name.lower()
-        or q in c.status.lower()
+        or q in c.state.lower()
+        or q in c.health.lower()
         or q in c.id.lower()
         or q in c.compose_project.lower()
         or q in c.compose_service.lower()

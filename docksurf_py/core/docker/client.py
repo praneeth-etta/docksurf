@@ -5,6 +5,7 @@ docker/client.py — DockerClient: the sole Docker-facing object the app imports
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import replace
@@ -63,6 +64,12 @@ logger = logging.getLogger(__name__)
 # keys DockerResourceFetcher.fetch_snapshot()'s `errors` dict uses.
 _SNAPSHOT_CATEGORIES = ("containers", "images", "volumes", "networks")
 
+# Subprocess timeouts in seconds: a backstop against a hung CLI, so generous.
+_CP_TIMEOUT = 30 * 60  # large trees over a slow daemon
+_COMPOSE_UP_TIMEOUT = 30 * 60  # `up` may pull and build images
+_COMPOSE_TIMEOUT = 10 * 60  # down/stop/start/restart, with per-service grace periods
+_COMPOSE_CONFIG_TIMEOUT = 60  # only parses local files
+
 
 def _merge_with_stale(
     partial: DockerSnapshot, errors: dict[str, Exception], stale: DockerSnapshot
@@ -118,6 +125,9 @@ class DockerClient:
         # (empty on a fully clean fetch) read by SnapshotManager to notify
         # the user without blanking the tabs that did fetch fine.
         self.last_fetch_errors: list[str] = []
+        # Signature of the last failed connect, so retries don't repeat its
+        # traceback. Cleared on success.
+        self._last_connect_error: str | None = None
 
     def ensure_connected(self) -> ConnectionState:
         """(Re)attempt to connect if not already connected.
@@ -181,6 +191,7 @@ class DockerClient:
             sdk.ping()  # real round-trip — surfaces connection errors at init time
             self._sdk = sdk
             self._fetcher = DockerResourceFetcher(sdk)
+            self._last_connect_error = None
             logger.info("Connected to Docker — context=%s host=%s", context, host)
             return ConnectionState(
                 status=ConnectionStatus.CONNECTED,
@@ -190,10 +201,10 @@ class DockerClient:
                 host=host,
             )
         except DockerException as e:
-            logger.exception("Docker connection failed: %s", e)
+            self._log_connect_failure("Docker connection failed", e)
             return replace(_classify_docker_error(e), context=context, host=host)
         except FileNotFoundError as e:
-            logger.exception("Docker executable not found: %s", e)
+            self._log_connect_failure("Docker executable not found", e)
             return ConnectionState(
                 status=ConnectionStatus.NOT_INSTALLED,
                 message="Docker is not installed on PATH",
@@ -202,7 +213,7 @@ class DockerClient:
                 host=host,
             )
         except Exception as e:
-            logger.exception("Unexpected error connecting to Docker: %s", e)
+            self._log_connect_failure("Unexpected error connecting to Docker", e)
             return ConnectionState(
                 status=ConnectionStatus.API_ERROR,
                 message="Unexpected error connecting to Docker",
@@ -210,6 +221,17 @@ class DockerClient:
                 context=context,
                 host=host,
             )
+
+    def _log_connect_failure(self, what: str, exc: Exception) -> None:
+        """Log a traceback the first time, then only a debug line while the same
+        failure repeats (reconnect is retried on every refresh)."""
+        # Object addresses in urllib3 messages differ on every attempt.
+        error = re.sub(r"0x[0-9a-fA-F]+", "", f"{type(exc).__name__}: {exc}")
+        if error == self._last_connect_error:
+            logger.debug("%s (again): %s", what, exc)
+            return
+        self._last_connect_error = error
+        logger.error("%s: %s", what, exc, exc_info=exc)
 
     @property
     def is_connected(self) -> bool:
@@ -393,25 +415,27 @@ class DockerClient:
             return None
         return _parse_container_detail(attrs)
 
-    def volume_sizes(self) -> dict[str, int]:
+    def volume_sizes(self) -> dict[str, int] | None:
         """Per-volume on-disk size, keyed by volume name (`docker system df -v`).
 
         Slow (the daemon walks each volume), so callers run it off the UI thread
-        and on-demand only — never on the snapshot path. Returns an empty dict
-        if disconnected or the daemon reports no usage data.
+        and on-demand only — never on the snapshot path. Returns `None` if
+        disconnected or the call fails; a volume whose size the daemon can't
+        report (`-1`) is left out.
         """
         if not self._sdk:
-            return {}
+            return None
         try:
             raw = self._sdk.df()
         except (APIError, DockerException, requests.exceptions.RequestException) as e:
             logger.warning("volume_sizes failed: %s", e)
-            return {}
+            return None
         sizes: dict[str, int] = {}
         for v in raw.get("Volumes") or []:
             name = v.get("Name")
-            if name:
-                sizes[name] = (v.get("UsageData") or {}).get("Size", 0) or 0
+            size = (v.get("UsageData") or {}).get("Size", 0) or 0
+            if name and size >= 0:
+                sizes[name] = size
         return sizes
 
     def system_df(self) -> SystemDf:
@@ -428,7 +452,10 @@ class DockerClient:
             raw = self._sdk.df()
         except (APIError, DockerException, requests.exceptions.RequestException) as e:
             logger.warning("system_df failed: %s", e)
-            self.mark_disconnected(e)
+            # A read timeout is a slow daemon (`df` walks every volume), not a
+            # lost one.
+            if not isinstance(e, requests.exceptions.ReadTimeout):
+                self.mark_disconnected(e)
             return SystemDf(entries=[], total_size=0, total_reclaimable=0)
         return _parse_system_df(raw)
 
@@ -470,6 +497,7 @@ class DockerClient:
         if old_fetcher is not None:
             old_fetcher.close()
         self._context_override = name
+        self._last_connect_error = None
         self.connection = ConnectionState(
             status=ConnectionStatus.CONNECTED,
             message="Connected",
@@ -674,7 +702,19 @@ class DockerClient:
         cmd = ["docker", "cp", src, dst]
         logger.info("Running: %s", " ".join(cmd))
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=_CP_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            msg = f"docker cp timed out after {_CP_TIMEOUT // 60} min"
+            logger.warning("%s (%s -> %s)", msg, src, dst)
+            return CommandResult.failure(msg, kind=CommandErrorKind.UNKNOWN)
         except Exception as e:
             logger.exception("docker cp failed (%s -> %s)", src, dst)
             return CommandResult.failure(
@@ -722,9 +762,23 @@ class DockerClient:
         else:
             cmd = ["docker", "compose", "-p", project, verb]
 
+        timeout = _COMPOSE_UP_TIMEOUT if verb == "up" else _COMPOSE_TIMEOUT
         logger.info("Running: %s (cwd=%s)", " ".join(cmd), cwd)
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+            result = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=cwd,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            msg = f"docker compose {verb} timed out after {timeout // 60} min"
+            logger.warning("%s (%s)", msg, project)
+            return CommandResult.failure(msg, kind=CommandErrorKind.UNKNOWN)
         except Exception as e:
             logger.exception("Compose %s failed for %s", verb, project)
             return CommandResult.failure(
@@ -764,7 +818,14 @@ class DockerClient:
 
         try:
             result = subprocess.run(
-                cmd, capture_output=True, text=True, cwd=working_dir or None
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=working_dir or None,
+                timeout=_COMPOSE_CONFIG_TIMEOUT,
             )
         except Exception as e:
             logger.warning("compose config failed for %s: %s", project, e)
@@ -844,6 +905,13 @@ class DockerClient:
             )
             logger.warning("Docker API error: %s", e)
             return CommandResult.failure(str(e), kind=kind)
+        except requests.exceptions.ReadTimeout as e:
+            # Slow, not gone: the daemon may still be working on the request.
+            logger.warning("Docker call timed out: %s", e)
+            return CommandResult.failure(
+                "Docker did not answer in time — the operation may still be running",
+                kind=CommandErrorKind.UNKNOWN,
+            )
         except (DockerException, requests.exceptions.RequestException) as e:
             logger.warning("Docker daemon unreachable: %s", e)
             self.mark_disconnected(e)

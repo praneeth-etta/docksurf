@@ -223,7 +223,7 @@ class MockDockerService:
             ContainerDetail(env=[], health_log=[], started_at="", restart_count=0),
         )
 
-    def volume_sizes(self) -> dict[str, int]:
+    def volume_sizes(self) -> dict[str, int] | None:
         self.calls.append(("volume_sizes",))
         return self.volume_size_map
 

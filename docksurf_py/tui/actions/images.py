@@ -7,7 +7,7 @@ from rich.table import Table
 from textual import work
 from textual.widgets import DataTable, TabbedContent
 
-from docksurf_py.core.docker import format_size
+from docksurf_py.core.docker import format_size, split_image_ref
 from docksurf_py.core.models import CommandResult, Image, ImageLayer, ImagePlatform
 from docksurf_py.core.render.images import layers_summary, layers_title
 from docksurf_py.core.render.palette import fg
@@ -40,6 +40,11 @@ def _format_pull_chunk(chunk: dict) -> str | None:
     if layer:
         return f"[cyan]{escape(str(layer))}[/]  {escape(str(status))}"
     return f"[b]{escape(str(status))}[/]"
+
+
+def _join_ref(repository: str, tag: str) -> str:
+    """`repo:tag`, or `repo@sha256:…` when `tag` is a digest."""
+    return f"{repository}{'@' if ':' in tag else ':'}{tag}"
 
 
 def _render_layers(layers: list[ImageLayer]) -> Table:
@@ -189,9 +194,8 @@ class ImageActionHandler(_Base):
         if not ref:
             self.notify("No image specified", severity="warning")
             return
-        repository, _, tag = ref.partition(":")
-        tag = tag or "latest"
-        screen = PullProgressScreen(f"Pulling {repository}:{tag}")
+        repository, tag = split_image_ref(ref)
+        screen = PullProgressScreen(f"Pulling {_join_ref(repository, tag)}")
         self.push_screen(screen)
         self._execute_pull(screen, repository, tag)
 
@@ -239,14 +243,14 @@ class ImageActionHandler(_Base):
         error: str | None,
         aborted: bool = False,
     ) -> None:
+        ref = _join_ref(repository, tag)
         if aborted:
             logger.warning(
-                "Pull progress display for %s:%s lost mid-stream — outcome unknown",
-                repository,
-                tag,
+                "Pull progress display for %s lost mid-stream — outcome unknown",
+                ref,
             )
             self.notify(
-                f"Lost the progress display for {repository}:{tag} — check "
+                f"Lost the progress display for {ref} — check "
                 "`docker images` for the result",
                 severity="warning",
             )
@@ -254,7 +258,7 @@ class ImageActionHandler(_Base):
         if error:
             self.notify(f"Pull failed: {error}", severity="error")
         else:
-            msg = f"Pulled {repository}:{tag}"
+            msg = f"Pulled {ref}"
             logger.info("%s", msg)
             screen.append("[green]✓ Pull complete[/]")
             self.notify(msg)

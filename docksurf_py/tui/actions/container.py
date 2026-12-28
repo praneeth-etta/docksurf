@@ -57,6 +57,10 @@ from docksurf_py.tui.widgets import (
 
 logger = logging.getLogger(__name__)
 
+# Seconds. `explorer.exe` runs on the UI thread, so its limit is short.
+_EXPLORER_TIMEOUT = 5
+_SHELL_PROBE_TIMEOUT = 10
+
 
 def _is_wsl() -> bool:
     try:
@@ -78,9 +82,14 @@ def _open_in_browser(url: str) -> bool:
         try:
             # explorer.exe exits non-zero even on success when given a URL —
             # only a launch failure (e.g. missing binary) is a real error.
-            subprocess.run(["explorer.exe", url], check=False)
+            subprocess.run(
+                ["explorer.exe", url],
+                check=False,
+                stdin=subprocess.DEVNULL,
+                timeout=_EXPLORER_TIMEOUT,
+            )
             return True
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             return False
     return webbrowser.open(url)
 
@@ -406,10 +415,16 @@ class ContainerActionHandler(_Base):
 
     @staticmethod
     def _container_has_shell(container_id: str, shell: str) -> bool:
-        probe = subprocess.run(
-            ["docker", "exec", container_id, "which", shell],
-            capture_output=True,
-        )
+        try:
+            probe = subprocess.run(
+                ["docker", "exec", container_id, "which", shell],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=_SHELL_PROBE_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            logger.warning("Shell probe for %s timed out in %s", shell, container_id)
+            return False
         return probe.returncode == 0
 
     @work

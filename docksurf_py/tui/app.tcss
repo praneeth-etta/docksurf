@@ -661,12 +661,14 @@ LogOptionsScreen Button {
     margin: 0 2;
 }
 
-PullProgressScreen {
+PullProgressScreen,
+BuildProgressScreen {
     align: center middle;
     background: $background 60%;
 }
 
-PullProgressScreen > Vertical {
+PullProgressScreen > Vertical,
+BuildProgressScreen > Vertical {
     width: 80%;
     height: 70%;
     border: double $accent;
@@ -674,7 +676,8 @@ PullProgressScreen > Vertical {
     padding: 1 3;
 }
 
-PullProgressScreen #pull-progress-title {
+PullProgressScreen #pull-progress-title,
+BuildProgressScreen #build-progress-title {
     text-align: center;
     width: 100%;
     margin-bottom: 1;
@@ -682,12 +685,14 @@ PullProgressScreen #pull-progress-title {
     text-style: bold;
 }
 
-PullProgressScreen #pull-progress-view {
+PullProgressScreen #pull-progress-view,
+BuildProgressScreen #build-progress-view {
     height: 1fr;
     border: solid $primary-background-lighten-2;
 }
 
-PullProgressScreen Button {
+PullProgressScreen Button,
+BuildProgressScreen Button {
     margin-top: 1;
     width: 100%;
 }

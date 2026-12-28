@@ -75,6 +75,7 @@ from docksurf_py.core.session import SessionState, load_session, save_session
 from docksurf_py.core.state.details import DetailCache, LiveTargets
 from docksurf_py.core.state.ops import (
     BulkJob,
+    BulkResult,
     plan_container_delete,
     plan_image_delete,
     plan_network_delete,
@@ -315,6 +316,7 @@ class AppContext(Protocol):
     _view: ViewState
     is_running: bool  # really a textual.app.App property
     theme: str  # really a textual.app.App reactive
+    workers: Any  # really a textual.dom.DOMNode property
 
     def start_refresh(self) -> None: ...
     def _apply_layout(self, size: Size | None = None) -> None: ...
@@ -375,6 +377,9 @@ class AppContext(Protocol):
         tab_id: TabID,
         verb: str,
         jobs: list[BulkJob],
+    ) -> None: ...
+    def _handle_bulk_result(
+        self, tab_id: TabID, verb: str, result: BulkResult
     ) -> None: ...
     def action_compose_stop(self) -> None: ...
     def action_compose_start(self) -> None: ...
@@ -1014,7 +1019,12 @@ def main():
         level=logging.INFO,
         format="%(asctime)s  %(name)-30s  %(levelname)-8s  %(message)s",
         handlers=[
-            RotatingFileHandler(log_file, maxBytes=5 * 1024 * 1024, backupCount=3)
+            RotatingFileHandler(
+                log_file,
+                maxBytes=5 * 1024 * 1024,
+                backupCount=3,
+                encoding="utf-8",
+            )
         ],
     )
     logger.info("DockSurf starting — log file: %s", log_file)

@@ -72,7 +72,10 @@ class VolumeActionHandler(_Base):
         sizes = self.docker.volume_sizes()
         self.call_from_thread(self._apply_volume_sizes, sizes)
 
-    def _apply_volume_sizes(self, sizes: dict[str, int]) -> None:
+    def _apply_volume_sizes(self, sizes: dict[str, int] | None) -> None:
+        if sizes is None:
+            self.notify("Could not get volume sizes", severity="warning")
+            return
         self._details.set_volume_sizes(sizes)
         if self.query_one(TabbedContent).active != TabID.VOLUMES:
             return

@@ -1,6 +1,7 @@
 """SnapshotManager — background snapshot fetch and event-driven auto-refresh."""
 
 import logging
+import time
 
 from rich.markup import escape
 from textual import work
@@ -11,7 +12,7 @@ from docksurf_py.core.connection import ConnectionState
 from docksurf_py.core.models import (
     DockerSnapshot,
 )
-from docksurf_py.core.state.refresh import EventWatcher
+from docksurf_py.core.state.refresh import DEBOUNCE_SECONDS, EventWatcher
 from docksurf_py.core.state.tables import row_key
 from docksurf_py.core.types import TabID
 from docksurf_py.tui.ids import (
@@ -245,9 +246,13 @@ class SnapshotManager(_Base):
         if kind in ("image", "volume"):
             self._details.mark_system_df_stale()
         # Coalesce bursts (e.g. `compose up` emits many events) into one refresh.
+        if not self._refresh.event_arrived(time.monotonic()):
+            return
         if self._refresh_debounce is not None:
             self._refresh_debounce.stop()
-        self._refresh_debounce = self.set_timer(0.4, self._debounced_refresh)
+        self._refresh_debounce = self.set_timer(
+            DEBOUNCE_SECONDS, self._debounced_refresh
+        )
 
     def _debounced_refresh(self) -> None:
         self._refresh_debounce = None

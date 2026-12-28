@@ -1,7 +1,13 @@
+import subprocess
+import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
-from docksurf_py.core.docker import DockerClient, _assign_service_colors
+from docksurf_py.core.docker import (
+    ComposeBuildStream,
+    DockerClient,
+    _assign_service_colors,
+)
 from docksurf_py.core.models import (
     COMPOSE_CONFIG_FILES_LABEL,
     COMPOSE_PROJECT_LABEL,
@@ -315,6 +321,126 @@ class ComposeRebuildCommandTests(unittest.TestCase):
         ):
             run.return_value = MagicMock(returncode=0, stdout="not json", stderr="")
             self.assertIsNone(client.compose_buildable_services("myapp"))
+
+
+class UndecodableOutputTests(unittest.TestCase):
+    """Build tools can print bytes that aren't valid UTF-8."""
+
+    def test_rebuild_stream_survives_a_bad_byte(self) -> None:
+        script = "import sys; sys.stdout.buffer.write(b'a\\n\\xff\\nlast\\n')"
+        stream = ComposeBuildStream([sys.executable, "-c", script])
+        self.assertEqual(list(stream), ["a", "\ufffd", "last"])
+        self.assertEqual(stream.returncode, 0)
+
+    def test_cli_calls_decode_as_utf8_with_replacement(self) -> None:
+        client = DockerClient()
+        with (
+            patch(
+                "docksurf_py.core.docker.client.shutil.which",
+                return_value="/usr/bin/docker",
+            ),
+            patch("docksurf_py.core.docker.client.subprocess.run") as run,
+        ):
+            run.return_value = MagicMock(returncode=0, stdout="{}", stderr="")
+            client.container_cp("a", "b")
+            client.compose_action("myapp", "stop")
+            client.compose_buildable_services("myapp")
+        self.assertEqual(run.call_count, 3)
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["encoding"], "utf-8")
+            self.assertEqual(call.kwargs["errors"], "replace")
+
+
+class SubprocessStdinTests(unittest.TestCase):
+    """A CLI prompt must get EOF, not fight the TUI for the terminal."""
+
+    def test_cli_calls_close_stdin(self) -> None:
+        client = DockerClient()
+        with (
+            patch(
+                "docksurf_py.core.docker.client.shutil.which",
+                return_value="/usr/bin/docker",
+            ),
+            patch("docksurf_py.core.docker.client.subprocess.run") as run,
+        ):
+            run.return_value = MagicMock(returncode=0, stdout="{}", stderr="")
+            client.container_cp("a", "b")
+            client.compose_action("myapp", "stop")
+            client.compose_buildable_services("myapp")
+        self.assertEqual(run.call_count, 3)
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["stdin"], subprocess.DEVNULL)
+
+    def test_rebuild_stream_closes_stdin(self) -> None:
+        stream = ComposeBuildStream([sys.executable, "-c", "pass"])
+        with patch(
+            "docksurf_py.core.docker.streams.subprocess.Popen",
+            wraps=subprocess.Popen,
+        ) as popen:
+            list(stream)
+        self.assertEqual(popen.call_args.kwargs["stdin"], subprocess.DEVNULL)
+
+
+class SubprocessTimeoutTests(unittest.TestCase):
+    def _run(self, call, **run_kwargs):
+        with (
+            patch(
+                "docksurf_py.core.docker.client.shutil.which",
+                return_value="/usr/bin/docker",
+            ),
+            patch("docksurf_py.core.docker.client.subprocess.run", **run_kwargs) as run,
+        ):
+            return call(DockerClient()), run
+
+    def test_each_call_has_a_timeout(self) -> None:
+        ok = MagicMock(returncode=0, stdout="{}", stderr="")
+        for call, expected in (
+            (lambda c: c.container_cp("a", "b"), 1800),
+            (lambda c: c.compose_action("myapp", "up"), 1800),
+            (lambda c: c.compose_action("myapp", "down"), 600),
+            (lambda c: c.compose_buildable_services("myapp"), 60),
+        ):
+            _, run = self._run(call, return_value=ok)
+            self.assertEqual(run.call_args.kwargs["timeout"], expected)
+
+    def test_timeout_is_reported_as_a_failure(self) -> None:
+        expired = subprocess.TimeoutExpired(["docker"], 1)
+        for call, expected in (
+            (lambda c: c.container_cp("a", "b"), "docker cp timed out after 30 min"),
+            (
+                lambda c: c.compose_action("myapp", "down"),
+                "docker compose down timed out after 10 min",
+            ),
+        ):
+            result, _ = self._run(call, side_effect=expired)
+            self.assertFalse(result.ok)
+            self.assertEqual(result.kind, CommandErrorKind.UNKNOWN)
+            self.assertEqual(result.message, expected)
+
+
+class BuildStreamCleanupTests(unittest.TestCase):
+    def test_killed_process_is_reaped(self) -> None:
+        stream = ComposeBuildStream(["docker"])
+        proc = MagicMock()
+        proc.poll.return_value = None
+        proc.wait.side_effect = [subprocess.TimeoutExpired(["docker"], 3), -9]
+        stream._process = proc
+        stream.stop()
+        self.assertEqual(
+            [c[0] for c in proc.method_calls],
+            ["poll", "terminate", "wait", "kill", "wait"],
+        )
+
+    def test_abandoned_iteration_closes_stdout(self) -> None:
+        script = "import time; print('a', flush=True); time.sleep(30)"
+        stream = ComposeBuildStream([sys.executable, "-c", script])
+        lines = iter(stream)
+        self.assertEqual(next(lines), "a")
+        lines.close()
+        assert stream._process is not None
+        assert stream._process.stdout is not None
+        self.assertTrue(stream._process.stdout.closed)
+        self.assertIsNotNone(stream._process.returncode)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ expose, so callers keep using `from docksurf_py.core.docker import X` unchanged.
 """
 
 from docksurf_py.core.docker.client import DockerClient
-from docksurf_py.core.docker.fetcher import DockerResourceFetcher
+from docksurf_py.core.docker.fetcher import DockerResourceFetcher, split_image_ref
 from docksurf_py.core.docker.format import (
     _parse_system_df,
     format_env,
@@ -32,6 +32,7 @@ from docksurf_py.core.docker.streams import (
 __all__ = [
     "DockerClient",
     "DockerResourceFetcher",
+    "split_image_ref",
     "LogStream",
     "MergedLogStream",
     "StatsStream",

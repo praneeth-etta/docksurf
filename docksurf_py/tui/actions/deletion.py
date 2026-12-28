@@ -17,6 +17,7 @@ from docksurf_py.core.state.ops import (
     DeletePlan,
     Refusal,
     bind_delete_command,
+    run_bulk,
 )
 from docksurf_py.core.state.tables import RowGroup, row_key
 from docksurf_py.core.types import TabID
@@ -24,6 +25,9 @@ from docksurf_py.tui.actions.common import _Base, _display_name
 from docksurf_py.tui.widgets import ConfirmDialog
 
 logger = logging.getLogger(__name__)
+
+# Worker group of the remove calls, single and bulk; at most one runs at a time.
+_DELETE_GROUP = "delete"
 
 
 class ResourceDeletionHandler(_Base):
@@ -45,7 +49,19 @@ class ResourceDeletionHandler(_Base):
         if not confirmed:
             logger.debug("Deletion cancelled by user")
             return
+        self._execute_delete(force, command_fn, success_msg)
+
+    @work(thread=True, group=_DELETE_GROUP)
+    def _execute_delete(
+        self,
+        force: bool,
+        command_fn: Callable[[bool], CommandResult],
+        success_msg: str,
+    ) -> None:
         result = command_fn(force)
+        self.call_from_thread(self._finish_delete, result, success_msg)
+
+    def _finish_delete(self, result: CommandResult, success_msg: str) -> None:
         if result.ok:
             logger.info("%s", success_msg)
             self.notify(success_msg)
@@ -72,6 +88,9 @@ class ResourceDeletionHandler(_Base):
     @work
     async def action_delete(self) -> None:
         if not self.snapshot:
+            return
+        if any(w.group == _DELETE_GROUP and not w.is_finished for w in self.workers):
+            self.notify("A delete is already running", severity="warning")
             return
         active = self.query_one(TabbedContent).active
         entry = self._resource_registry.get(active)
@@ -167,4 +186,9 @@ class ResourceDeletionHandler(_Base):
             if not confirmed:
                 logger.debug("Bulk delete cancelled by user")
                 return
-        self._run_bulk(tab_id, "Deleted", jobs)
+        self._execute_bulk_delete(tab_id, jobs)
+
+    @work(thread=True, group=_DELETE_GROUP)
+    def _execute_bulk_delete(self, tab_id: TabID, jobs: list[BulkJob]) -> None:
+        result = run_bulk(jobs)
+        self.call_from_thread(self._handle_bulk_result, tab_id, "Deleted", result)

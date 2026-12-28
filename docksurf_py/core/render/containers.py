@@ -79,7 +79,9 @@ def age_seconds(c: Container) -> int:
     stopped containers (time since exit) sort below every running one."""
     parsed = parse_age(c.status) or parse_age(c.uptime_hint)
     seconds = parsed[0] if parsed else 0
-    return seconds if c.running else -seconds - 1
+    # A paused container is not `running` but its status still reads `Up …`.
+    up = c.running or c.status.startswith("Up")
+    return seconds if up else -seconds - 1
 
 
 def compact_ports(ports: list[PortBinding]) -> str:

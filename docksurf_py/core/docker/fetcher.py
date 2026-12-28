@@ -6,6 +6,8 @@ from collections import defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 
+from docker.utils import parse_repository_tag
+
 from docksurf_py.core.models import (
     Container,
     ContainerDetail,
@@ -29,6 +31,19 @@ def _filter_real_tags(repo_tags: list[str] | None) -> list[str]:
     keeping.
     """
     return [t for t in (repo_tags or []) if t != "<none>:<none>"]
+
+
+def split_image_ref(ref: str) -> tuple[str, str]:
+    """`(repository, tag)` of an image reference, `latest` when it names neither.
+
+    A registry port (`host:5000/name`) is not a tag. For a digest reference the
+    second item is the digest (`sha256:…`), and any tag before the `@` is
+    dropped, as Docker ignores it.
+    """
+    repo, tag = parse_repository_tag(ref)
+    if "@" in ref:
+        repo = parse_repository_tag(repo)[0]
+    return repo, tag or "latest"
 
 
 def _image_tags_by_id(image_summaries: list[dict]) -> dict[str, list[str]]:
@@ -147,7 +162,7 @@ def _build_container_from_summary(
         name=name,
         image_id=image_id,
         image_name=image_tags[0],
-        status=state,
+        status=status,
         state=state,
         running=running,
         exit_code=_parse_exit_code_from_status(status),
@@ -264,9 +279,7 @@ class DockerResourceFetcher:
         for s in image_summaries:
             tags = _filter_real_tags(s.get("RepoTags")) or ["<none>:<none>"]
             for tag_str in tags:
-                repo, _, tag = tag_str.partition(":")
-                if not tag:
-                    tag = "latest"
+                repo, tag = split_image_ref(tag_str)
                 images.append(
                     Image(
                         id=s.get("Id", ""),  # full SHA256 — matches container.image_id

@@ -6,9 +6,15 @@ inspect — PATCH_WORK.md P-1), the images tab's inspect-free listing, and
 import unittest
 from unittest.mock import MagicMock
 
+from rich.console import Console, RenderableType
+
 from docksurf_py.core.docker.fetcher import DockerResourceFetcher, _parse_summary_ports
 from docksurf_py.core.docker.format import format_ports
 from docksurf_py.core.models import PortBinding
+from docksurf_py.core.render.cards import container_card
+from docksurf_py.core.render.containers import age_seconds, compact_age
+from docksurf_py.core.render.palette import TIDE_PALETTE
+from docksurf_py.core.state.tables import matches_container
 
 
 def _container_summary(cid: str, name: str, image_id: str = "sha256:img1") -> dict:
@@ -102,6 +108,76 @@ class SummaryOnlyContainerTests(unittest.TestCase):
         self.assertEqual(by_name["db"].exit_code, 137)
         self.assertFalse(by_name["db"].running)
         sdk.api.inspect_container.assert_not_called()
+
+
+def _plain(renderable: RenderableType) -> str:
+    console = Console(width=80, no_color=True, highlight=False)
+    with console.capture() as cap:
+        console.print(renderable)
+    return cap.get()
+
+
+class StoppedContainerAgeTests(unittest.TestCase):
+    """The age on screen comes from the summary's `Status` text, so it has to
+    survive the fetch (not be replaced by the bare state)."""
+
+    def _fetch(self, *rows: tuple[str, str, str]) -> dict:
+        summaries = []
+        for index, (name, state, status) in enumerate(rows):
+            summary = _container_summary(str(index) * 64, name)
+            summary["State"] = state
+            summary["Status"] = status
+            summaries.append(summary)
+        sdk = MagicMock()
+        sdk.api.containers.return_value = summaries
+        sdk.api.images.return_value = []
+        return {c.name: c for c in DockerResourceFetcher(sdk).get_containers()}
+
+    def test_stopped_container_keeps_its_age_in_the_table_and_card(self) -> None:
+        job = self._fetch(("job", "exited", "Exited (1) 14 minutes ago"))["job"]
+
+        self.assertEqual(job.status, "Exited (1) 14 minutes ago")
+        self.assertEqual(compact_age(job.status, job.uptime_hint), "14m ago")
+        card = container_card(job, None, TIDE_PALETTE)
+        self.assertIn("14m ago", _plain(card.body))
+
+    def test_uptime_sort_orders_stopped_by_age_and_paused_as_up(self) -> None:
+        got = self._fetch(
+            ("old", "exited", "Exited (0) 2 days ago"),
+            ("new", "exited", "Exited (0) 5 minutes ago"),
+            ("held", "paused", "Up 3 hours (Paused)"),
+            ("web", "running", "Up 5 seconds"),
+        )
+
+        ordered = sorted(got.values(), key=age_seconds)
+
+        self.assertEqual([c.name for c in ordered], ["old", "new", "web", "held"])
+        card = container_card(got["held"], None, TIDE_PALETTE)
+        self.assertIn("up 3h", _plain(card.body))
+
+    def test_search_still_matches_the_state_word(self) -> None:
+        got = self._fetch(
+            ("job", "exited", "Exited (1) 14 minutes ago"),
+            ("web", "running", "Up 5 seconds"),
+        )
+
+        self.assertTrue(matches_container(got["job"], "exited"))
+        self.assertTrue(matches_container(got["web"], "running"))
+
+
+class ImageRefTests(unittest.TestCase):
+    def test_listed_tags_from_a_registry_with_a_port(self) -> None:
+        sdk = MagicMock()
+        sdk.api.images.return_value = [
+            {"Id": "sha256:a", "RepoTags": ["localhost:5000/team/app:v1"]},
+            {"Id": "sha256:b", "RepoTags": ["<none>:<none>"]},
+        ]
+
+        app, untagged = DockerResourceFetcher(sdk).get_images()
+
+        self.assertEqual((app.repository, app.tag), ("localhost:5000/team/app", "v1"))
+        self.assertEqual((untagged.repository, untagged.tag), ("<none>", "<none>"))
+        self.assertTrue(untagged.is_dangling)
 
 
 class PortParsingTests(unittest.TestCase):
