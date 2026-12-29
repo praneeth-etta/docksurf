@@ -387,6 +387,7 @@ class LogPane(Widget):
         log_view.clear()
         for markup in self._buffer.render_all():
             log_view.write(markup)
+        self._fit_matches()
         self._update_header()
 
     def _ingest_batch(self, batch: Iterable[LogLine]) -> None:
@@ -395,6 +396,13 @@ class LogPane(Widget):
         per line."""
         for markup in self._buffer.ingest(batch, render=not self._paused):
             self._view.write(markup)
+        self._fit_matches()
+
+    def _fit_matches(self) -> None:
+        """Stop counting matches the view has trimmed. Nothing is recorded
+        while writes wait for the view's size, so there is nothing to fit."""
+        if self._view.line_starts:
+            self._buffer.fit_view(len(self._view.line_starts))
 
     def toggle_timestamps(self) -> None:
         self._buffer.toggle_timestamps()
@@ -412,6 +420,8 @@ class LogPane(Widget):
 
         Only meaningful while a filter is active (every visible line is then a
         match). Wraps around the ends like a pager."""
+        # Writes deferred until the view had a size may have trimmed since.
+        self._fit_matches()
         if self._buffer.jump(delta) is None:
             return
         view = self._view

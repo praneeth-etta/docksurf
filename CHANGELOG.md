@@ -19,6 +19,7 @@ PyPI publish workflow.
 - Container search matches the name, image, state and health, but no longer the
   status text, so exit codes can't be searched.
 - The log view keeps the newest 20,000 rows.
+- Textual 8.2.6 or newer is now required.
 - `docker` commands now time out: 30 minutes for copy and Compose up, 10 minutes
   for other Compose actions, 60 s for Compose config and 10 s for the exec shell
   check.

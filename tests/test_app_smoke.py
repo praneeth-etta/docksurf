@@ -779,6 +779,34 @@ class LogMatchJumpTests(unittest.IsolatedAsyncioTestCase):
             top = view.lines[view.scroll_offset.y].text.strip()
             self.assertEqual(top, "hit-40")
 
+    async def test_n_skips_wrapped_matches_the_view_has_trimmed(self) -> None:
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            pane = app.query_one(f"#{LOG_PANE_ID}", LogPane)
+            view = app.query_one(f"#{LOG_PANE_VIEW_ID}", SelectableRichLog)
+            await wait_until(lambda: pane._container_id and not pane._following, 3.0)
+            view.max_lines = 50
+            pane.clear_log()
+            pane.toggle_wrap()
+            pane._buffer.set_filter("hit")
+            lines = [LogLine(text=f"hit-{i:02d} " + "word " * 60) for i in range(40)]
+            pane._ingest_batch(lines)
+            await pilot.pause()
+            self.assertEqual(pane._buffer.match_count, len(view.line_starts))
+            self.assertLess(pane._buffer.match_count, 40)
+
+            def top() -> str:
+                return view.lines[view.scroll_offset.y].text.split()[0]
+
+            view.focus()
+            await pilot.press("n")
+            await pilot.pause()
+            first = top()
+            await pilot.press("n")
+            await pilot.pause()
+            self.assertNotEqual(top(), first)
+
     async def test_n_lands_on_each_match_when_matches_wrap(self) -> None:
         app, _ = _app()
         async with app.run_test(size=(160, 40)) as pilot:

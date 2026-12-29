@@ -55,9 +55,11 @@ class LogBuffer:
     """The lines of one log view and how they're filtered and navigated.
 
     While a filter is active every visible line is a match. `match_count` is
-    the number of shown matches still buffered and `match_cursor` the jump
-    position among them, -1 until the user navigates. The view may still show
-    evicted matches above those, so lines are counted from its end (`match_row`).
+    the number of shown matches still buffered and in the view, and
+    `match_cursor` the jump position among them, -1 until the user navigates.
+    The view may still show evicted matches above those, so lines are counted
+    from its end (`match_row`); it may also have dropped buffered ones, which
+    `fit_view` takes off the count.
     """
 
     def __init__(self, maxlen: int = LOG_BUFFER_MAXLEN) -> None:
@@ -67,6 +69,8 @@ class LogBuffer:
         self.show_timestamps = False
         self.match_count = 0
         self.match_cursor = -1
+        # Buffered matches older than anything the view still holds.
+        self._hidden = 0
 
     def reset(self, *, keep_filter: bool) -> None:
         """Empty the buffer and match state — a new source (`keep_filter=False`)
@@ -80,6 +84,7 @@ class LogBuffer:
         self.lines.clear()
         self.match_count = 0
         self.match_cursor = -1
+        self._hidden = 0
 
     def set_filter(self, term: str) -> None:
         """A new term resets the jump cursor; the count is recomputed by
@@ -99,6 +104,10 @@ class LogBuffer:
             if line_matches(line, self.filter)
         ]
         self.match_count = len(rendered) if self.filter else 0
+        # Hidden matches are listed again, so the cursor counts from them.
+        if self.match_cursor >= 0:
+            self.match_cursor += self._hidden
+        self._hidden = 0
         if self.match_cursor >= self.match_count:
             self.match_cursor = self.match_count - 1
         return rendered
@@ -131,6 +140,21 @@ class LogBuffer:
             line_matches(line, self.filter)
             for line in islice(self.lines, max(overflow, 0))
         )
+        # The oldest go first, and hidden matches are already off the count.
+        hidden = min(dropped, self._hidden)
+        self._hidden -= hidden
+        self._drop_oldest_matches(dropped - hidden)
+
+    def fit_view(self, shown: int) -> None:
+        """Count only the newest `shown` matches. The view is capped in rows,
+        so wrapped lines push matches out of it while they are still buffered."""
+        excess = self.match_count - shown
+        if not self.filter or excess <= 0:
+            return
+        self._hidden += excess
+        self._drop_oldest_matches(excess)
+
+    def _drop_oldest_matches(self, dropped: int) -> None:
         if not dropped:
             return
         self.match_count = max(self.match_count - dropped, 0)

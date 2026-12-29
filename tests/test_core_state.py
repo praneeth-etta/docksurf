@@ -389,6 +389,29 @@ class LogBufferTests(unittest.TestCase):
         buf.ingest(_log("a3", "a4"), render=False)  # a1 goes, a3/a4 unseen
         self.assertEqual(buf.match_count, 1)
 
+    def test_matches_trimmed_from_the_view_are_not_counted_or_visited(self) -> None:
+        buf = LogBuffer(maxlen=5)
+        buf.set_filter("a")
+        buf.ingest(_log("a1", "a2", "a3", "a4", "a5"), render=True)
+        buf.jump(-1)  # on a5
+        buf.fit_view(2)  # the view only holds a4 and a5
+        self.assertEqual((buf.match_count, buf.match_cursor), (2, 1))
+        self.assertEqual(buf.jump(1), 0)  # wraps to a4, not to a1
+        # Evicting hidden a1..a3 must not take them off the count again.
+        buf.ingest(_log("b", "b", "b"), render=True)
+        self.assertEqual((buf.match_count, buf.match_cursor), (2, 0))
+        buf.ingest(_log("b"), render=True)  # now a4 goes
+        self.assertEqual(buf.match_count, 1)
+
+    def test_re_rendering_keeps_the_cursor_on_its_match(self) -> None:
+        buf = LogBuffer()
+        buf.set_filter("a")
+        buf.ingest(_log("a1", "a2", "a3"), render=True)
+        buf.fit_view(2)
+        buf.jump(1)  # a2
+        buf.render_all()
+        self.assertEqual((buf.match_count, buf.match_cursor), (3, 1))
+
     def test_clear_empties_the_match_count(self) -> None:
         buf = LogBuffer()
         buf.set_filter("a")
