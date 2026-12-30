@@ -75,6 +75,7 @@ from docksurf_py.core.session import SessionState, load_session, save_session
 from docksurf_py.core.state.details import DetailCache, LiveTargets
 from docksurf_py.core.state.ops import (
     BulkJob,
+    BulkResult,
     plan_container_delete,
     plan_image_delete,
     plan_network_delete,
@@ -296,7 +297,7 @@ class AppContext(Protocol):
     `self.docker` in a bare `class ContainerActionHandler:` is an unchecked
     attribute error waiting to happen. `tui/renderer/`, `tui/actions/`,
     `tui/search.py` and `tui/observability.py` give each mixin
-    `self: AppContext` via `_Base = AppContext if TYPE_CHECKING else object`,
+    `self: AppContext` via `MixinBase = AppContext if TYPE_CHECKING else object`,
     so mypy checks method bodies against this instead. Never instantiated or
     inherited at runtime. Per-concern app state lives in the five core state
     objects (`_tables`, `_refresh`, `_details`, `_live`, `_view`), not loose attributes.
@@ -315,6 +316,7 @@ class AppContext(Protocol):
     _view: ViewState
     is_running: bool  # really a textual.app.App property
     theme: str  # really a textual.app.App reactive
+    workers: Any  # really a textual.dom.DOMNode property
 
     def start_refresh(self) -> None: ...
     def _apply_layout(self, size: Size | None = None) -> None: ...
@@ -327,7 +329,6 @@ class AppContext(Protocol):
     def _repaint_list_panel(self) -> None: ...
     def _auto_select_first(self) -> None: ...
     def _apply_filter(self, query: str) -> None: ...
-    def _rerender_containers(self) -> None: ...
     def _rerender_active_table(self) -> None: ...
     def _update_empty_state(
         self, tab_id: TabID, entry: ResourceEntry, items: list, query: str = ""
@@ -375,6 +376,9 @@ class AppContext(Protocol):
         tab_id: TabID,
         verb: str,
         jobs: list[BulkJob],
+    ) -> None: ...
+    def _handle_bulk_result(
+        self, tab_id: TabID, verb: str, result: BulkResult
     ) -> None: ...
     def action_compose_stop(self) -> None: ...
     def action_compose_start(self) -> None: ...
@@ -444,8 +448,7 @@ class DockSurfApp(
         # Container/log-viewer actions below are declared here so the Help screen
         # (`action_help`) and command palette (`get_system_commands`) both of which only
         # read `self.BINDINGS` still surface them everywhere. `show=False` keeps them
-        # out of any key listing; `ContainerTable.BINDINGS` (widgets/tables.py)
-        # re-declares the same actions so they fire while that table has focus.
+        # out of any key listing.
         Binding("s", "stop_container", "Stop", show=False),
         Binding("S", "start_container", "Start", show=False),
         Binding("x", "restart_container", "Restart", show=False),
@@ -491,7 +494,7 @@ class DockSurfApp(
         Binding("4", "switch_tab_4", "Networks tab", show=False),
         Binding("[", "prev_tab", "Previous tab", show=False),
         Binding("]", "next_tab", "Next tab", show=False),
-        # Image / Volume / Network tab actions (Roadmap §5). Tab-scoped: each
+        # Image / Volume / Network tab actions. Tab-scoped: each
         # action guards its tab and notifies a hint elsewhere. show=False keeps
         # the footer uncluttered; all are documented in the `?` help screen.
         Binding("plus", "new_resource", "New / pull", show=False),
@@ -805,8 +808,8 @@ class DockSurfApp(
             return
         table = self.query_one(f"#{entry.table_id}", DataTable)
         # Explicitly follow focus to the active tab's table (rather than
-        # relying on Textual's implicit initial-focus behavior) so each table's
-        # BINDINGS scoping is deterministic — unless the user is typing a filter.
+        # relying on Textual's implicit initial-focus behavior), unless the user is
+        # typing a filter.
         if not self.query_one(f"#{SEARCH_BAR_ID}", SearchBar).has_focus:
             table.focus()
         current = self._tables.rows.get(active, [])
@@ -1014,7 +1017,12 @@ def main():
         level=logging.INFO,
         format="%(asctime)s  %(name)-30s  %(levelname)-8s  %(message)s",
         handlers=[
-            RotatingFileHandler(log_file, maxBytes=5 * 1024 * 1024, backupCount=3)
+            RotatingFileHandler(
+                log_file,
+                maxBytes=5 * 1024 * 1024,
+                backupCount=3,
+                encoding="utf-8",
+            )
         ],
     )
     logger.info("DockSurf starting — log file: %s", log_file)

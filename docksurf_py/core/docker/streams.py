@@ -431,9 +431,12 @@ class ComposeBuildStream:
         try:
             self._process = subprocess.Popen(
                 self._cmd,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
                 cwd=self._cwd,
                 env=self._env,
@@ -452,6 +455,10 @@ class ComposeBuildStream:
             yield f"Build stream error: {e}"
         finally:
             self.stop()
+            # Closed here, on the reading thread: closing from `stop()` would
+            # contend with a blocked read.
+            if self._process is not None and self._process.stdout is not None:
+                self._process.stdout.close()
 
     def stop(self) -> None:
         if self._active:
@@ -465,5 +472,6 @@ class ComposeBuildStream:
                     proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    proc.wait(timeout=3)  # reap it
             except Exception:
                 pass

@@ -60,7 +60,7 @@ def _get_docker_host() -> str:
     return _DEFAULT_DOCKER_SOCK
 
 
-def _is_wsl() -> bool:
+def is_wsl() -> bool:
     try:
         return "microsoft" in platform.uname().release.lower()
     except OSError:
@@ -78,7 +78,7 @@ def _permission_denied_hint() -> str:
         )
     if sys.platform == "darwin":
         return "Make sure Docker Desktop is fully started, then try again"
-    if _is_wsl():
+    if is_wsl():
         return (
             "Enable WSL integration for this distro: Docker Desktop → "
             "Settings → Resources → WSL Integration"
@@ -93,13 +93,13 @@ def _daemon_unavailable_hint() -> str:
         return "Start Docker Desktop"
     if sys.platform == "darwin":
         return "Start Docker Desktop"
-    if _is_wsl():
+    if is_wsl():
         return "Start Docker Desktop on Windows (with WSL integration enabled)"
     return "Start Docker Desktop, or run: sudo systemctl start docker"
 
 
 def _api_error_hint() -> str:
-    if sys.platform in ("win32", "darwin") or _is_wsl():
+    if sys.platform in ("win32", "darwin") or is_wsl():
         return "Check Docker Desktop's logs, or run: docker info"
     return "Check daemon logs: journalctl -u docker  or  docker info"
 

@@ -457,6 +457,19 @@ class MarkedSummaryTests(unittest.TestCase):
         self.assertIsNone(marked_reclaim([a], [a], {}))  # pulled after the reading
         self.assertEqual(reclaim_text(None), "computing…")
 
+    def test_the_image_list_is_walked_once_however_many_are_marked(self) -> None:
+        walks: list[int] = []
+
+        class Counted(list):
+            def __iter__(self):
+                walks.append(1)
+                return super().__iter__()
+
+        imgs = [self._img(f"sha256:{n}", "x", 10, repo=f"r{n}") for n in range(20)]
+        reclaim = marked_reclaim(imgs, Counted(imgs), {i.id: 0 for i in imgs})
+        self.assertEqual(reclaim, Reclaim(200, exact=False))
+        self.assertEqual(len(walks), 1)
+
     def test_nothing_marked_frees_nothing(self) -> None:
         self.assertEqual(marked_reclaim([], [], {}), Reclaim(0, exact=True))
 
@@ -738,7 +751,7 @@ def _bus_net(names: list[str], stopped: tuple[str, ...] = (), **kw):
         c.networks = ["dossier"]
         containers.append(c)
         if name not in stopped:
-            endpoints.append(NetworkEndpoint(name, f"172.18.0.{i + 2}/16", "", f"m{i}"))
+            endpoints.append(NetworkEndpoint(name, f"172.18.0.{i + 2}/16", f"m{i}"))
     net = Network(
         "id1234567890abcdef", "dossier", "bridge", "172.18.0.0/16", "172.18.0.1",
         "local", [], endpoints, **kw,

@@ -48,7 +48,6 @@ class _BuilderPanel(Static):
 class TopologyPanel(_BuilderPanel):
     """`topology · 7 endpoints` — the bus diagram."""
 
-    # Phase 07 adds `· ←→↑↓ move between nodes` once the arrows work.
     subtitle = ""
 
 

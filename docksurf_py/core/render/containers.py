@@ -1,11 +1,11 @@
 """Container table cells: pure builders for the Containers tab rows (Tide)."""
 
 import os
-import re
 from pathlib import Path
 
 from rich.markup import escape
 
+from docksurf_py.core.docker.format import parse_age
 from docksurf_py.core.models import (
     ComposeProject,
     Container,
@@ -27,37 +27,7 @@ _DEFAULT_COMPOSE_FILES = frozenset(
     {"compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml"}
 )
 
-_UNITS: dict[str, tuple[str, int]] = {
-    "second": ("s", 1),
-    "minute": ("m", 60),
-    "hour": ("h", 3600),
-    "day": ("d", 86400),
-    "week": ("w", 604800),
-    "month": ("mo", 2592000),
-    "year": ("y", 31536000),
-}
-_AGE_RE = re.compile(
-    r"(?P<n>\d+|an?|about an?|less than a)\s+(?P<unit>second|minute|hour|day|week"
-    r"|month|year)s?",
-    re.IGNORECASE,
-)
-_WORD_COUNT = {"a": 1, "an": 1}
 _NO_VALUE = "—"
-
-
-def parse_age(status: str) -> tuple[int, str] | None:
-    """`(seconds, compact text)` from a summary `Status` such as
-    `Up 3 hours (healthy)` or `Exited (137) 14 minutes ago`, or None when the
-    text has no duration (`Created`)."""
-    match = _AGE_RE.search(status)
-    if match is None:
-        return None
-    raw = match["n"].lower()
-    if raw.startswith("less than"):
-        return 0, "<1s"
-    count = int(raw) if raw.isdigit() else _WORD_COUNT.get(raw.split()[-1], 1)
-    suffix, per = _UNITS[match["unit"].lower()]
-    return count * per, f"{count}{suffix}"
 
 
 def compact_age(status: str, uptime_hint: str = "", compact: bool = False) -> str:
@@ -79,7 +49,9 @@ def age_seconds(c: Container) -> int:
     stopped containers (time since exit) sort below every running one."""
     parsed = parse_age(c.status) or parse_age(c.uptime_hint)
     seconds = parsed[0] if parsed else 0
-    return seconds if c.running else -seconds - 1
+    # A paused container is not `running` but its status still reads `Up …`.
+    up = c.running or c.status.startswith("Up")
+    return seconds if up else -seconds - 1
 
 
 def compact_ports(ports: list[PortBinding]) -> str:

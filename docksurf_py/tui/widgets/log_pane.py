@@ -1,7 +1,8 @@
 """LogPane — the side-column log panel, plus LogOptionsScreen for tail/since picking."""
 
 import threading
-from typing import Callable, Iterator, Protocol
+from collections import deque
+from typing import Any, Callable, Iterable, Iterator, Protocol
 
 from rich.cells import cell_len
 from rich.markup import escape
@@ -10,8 +11,9 @@ from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.screen import ModalScreen
-from textual.selection import Selection
+from textual.geometry import Offset
+from textual.screen import ModalScreen, Screen
+from textual.selection import SelectEnd, Selection, SelectStart, SelectState
 from textual.strip import Strip
 from textual.timer import Timer
 from textual.widget import Widget
@@ -45,6 +47,13 @@ class LogSource(Protocol):
     def stop(self) -> None: ...
 
 
+def _moved_up(offset: Offset, lines: int) -> Offset:
+    """`offset` after the `lines` oldest lines went; (0, 0) if its line did."""
+    if offset.y < lines:
+        return Offset(0, 0)
+    return Offset(offset.x, offset.y - lines)
+
+
 class SelectableRichLog(RichLog):
     """A `RichLog` with working mouse text selection (drag-select + `Ctrl+C`).
 
@@ -61,10 +70,77 @@ class SelectableRichLog(RichLog):
     - `get_selection` reconstructs the selected text from the line strips.
 
     `self.lines` holds one `Strip` per shown line, so selection operates on
-    exactly what's on screen (filtered view included). No `max_lines` is set on
-    this widget, so `self.lines` indexes are document line indexes (`_start_line`
-    stays 0).
+    exactly what's on screen (filtered view included). Selection offsets index
+    into `self.lines`, so when `max_lines` trims the oldest strips, `write`
+    moves the selection, and the anchor of a drag in progress, up with its text.
     """
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        # The row each write began on, counted from the first row ever written
+        # (`_start_line` of them are trimmed). Oldest first, gone ones dropped.
+        self.line_starts: deque[int] = deque()
+
+    @property
+    def trimmed_rows(self) -> int:
+        return self._start_line
+
+    def clear(self) -> Any:
+        self.line_starts.clear()
+        return super().clear()
+
+    def write(self, *args: Any, **kwargs: Any) -> Any:
+        start = self._start_line
+        row = start + len(self.lines)
+        super().write(*args, **kwargs)
+        # A write deferred until the size is known adds no rows yet; it comes
+        # back through here when it does.
+        if self._start_line + len(self.lines) > row:
+            self.line_starts.append(row)
+        while len(self.line_starts) > 1 and self.line_starts[1] <= self._start_line:
+            self.line_starts.popleft()
+        if self._start_line > start:
+            self._shift_drag(self._start_line - start)
+            self._shift_selection(self._start_line - start)
+        return self
+
+    def _shift_drag(self, trimmed: int) -> None:
+        """Move the offsets the screen rebuilds a selection from on the next
+        mouse move. Private Textual state (8.2.7): there is no public API."""
+        state = self.screen._select_state
+        if state is None:
+            return
+
+        def moved(point: Any) -> Any:
+            if point is None or point.content_widget is not self:
+                return point
+            if point.content_offset is None:
+                return point
+            return point._replace(
+                content_offset=_moved_up(point.content_offset, trimmed)
+            )
+
+        start: SelectStart = moved(state.start)
+        end: SelectEnd | None = moved(state.end)
+        # `set_reactive`: the watcher would restart a drag that has finished.
+        self.screen.set_reactive(
+            Screen._select_state, SelectState(state.screen_offset, start, end)
+        )
+
+    def _shift_selection(self, trimmed: int) -> None:
+        selection = self.text_selection
+        if selection is None:
+            return
+
+        def up(offset: Offset | None) -> Offset | None:
+            return None if offset is None else _moved_up(offset, trimmed)
+
+        selections = dict(self.screen.selections)
+        if selection.end is not None and selection.end.y < trimmed:
+            del selections[self]
+        else:
+            selections[self] = Selection(up(selection.start), up(selection.end))
+        self.screen.selections = selections
 
     def _render_line(self, y: int, scroll_x: int, width: int) -> Strip:
         selection = self.text_selection
@@ -152,29 +228,37 @@ class LogPane(Widget):
         # Lines the pump thread has queued since the last UI-thread drain.
         # Swapped out for a fresh list under `_pending_lock` on each drain —
         # the pump thread only ever appends, so the lock's critical sections
-        # stay tiny.
-        self._pending: list[LogLine] = []
+        # stay tiny. Nothing drains while the app is suspended (exec shell),
+        # so it is bounded like the buffer: older lines would be evicted anyway.
+        self._pending = self._new_pending()
         self._pending_lock = threading.Lock()
         self._drain_timer: Timer | None = None
         # Cached at mount so the pump-thread drain (and every other hot-path
         # write) skips a `query_one` per call.
-        self._log_view: RichLog | None = None
+        self._log_view: SelectableRichLog | None = None
         self._filter_timer: Timer | None = None
         self._options = default_options or LogOptions()
         self._wrap = False
 
+    def _new_pending(self) -> deque[LogLine]:
+        return deque(maxlen=self._buffer.lines.maxlen)
+
     def compose(self) -> ComposeResult:
         yield Input(placeholder="Filter logs... (Esc to clear)", id=LOG_PANE_SEARCH_ID)
-        yield SelectableRichLog(id=LOG_PANE_VIEW_ID, markup=True, highlight=False)
+        yield SelectableRichLog(
+            id=LOG_PANE_VIEW_ID,
+            markup=True,
+            highlight=False,
+            max_lines=self._buffer.lines.maxlen,
+        )
 
     def on_mount(self) -> None:
         self.query_one(f"#{LOG_PANE_SEARCH_ID}", Input).display = False
-        self._log_view = self.query_one(f"#{LOG_PANE_VIEW_ID}", RichLog)
+        self._log_view = self.query_one(f"#{LOG_PANE_VIEW_ID}", SelectableRichLog)
         self._update_header()
 
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = expanded
-        self.set_class(expanded, "expanded")
         self._update_header()
 
     def focus_view(self) -> None:
@@ -200,11 +284,11 @@ class LogPane(Widget):
         return self._container_name
 
     @property
-    def _view(self) -> RichLog:
+    def _view(self) -> SelectableRichLog:
         """The log `RichLog`, cached at mount — avoids a `query_one` on every
         drained batch (the hot path a chatty stream exercises repeatedly)."""
         if self._log_view is None:
-            self._log_view = self.query_one(f"#{LOG_PANE_VIEW_ID}", RichLog)
+            self._log_view = self.query_one(f"#{LOG_PANE_VIEW_ID}", SelectableRichLog)
         return self._log_view
 
     def load(
@@ -258,8 +342,9 @@ class LogPane(Widget):
         self._update_header()
 
     def clear_log(self) -> None:
-        self._buffer.lines.clear()
+        self._buffer.clear()
         self._view.clear()
+        self._update_header()
 
     def toggle_search(self) -> None:
         search_bar = self.query_one(f"#{LOG_PANE_SEARCH_ID}", Input)
@@ -302,14 +387,22 @@ class LogPane(Widget):
         log_view.clear()
         for markup in self._buffer.render_all():
             log_view.write(markup)
+        self._fit_matches()
         self._update_header()
 
-    def _ingest_batch(self, batch: list[LogLine]) -> None:
+    def _ingest_batch(self, batch: Iterable[LogLine]) -> None:
         """Apply one drained batch: store every line, render only if not
         paused — one pass per batch instead of one `call_from_thread` hop
         per line."""
         for markup in self._buffer.ingest(batch, render=not self._paused):
             self._view.write(markup)
+        self._fit_matches()
+
+    def _fit_matches(self) -> None:
+        """Stop counting matches the view has trimmed. Nothing is recorded
+        while writes wait for the view's size, so there is nothing to fit."""
+        if self._view.line_starts:
+            self._buffer.fit_view(len(self._view.line_starts))
 
     def toggle_timestamps(self) -> None:
         self._buffer.toggle_timestamps()
@@ -326,11 +419,13 @@ class LogPane(Widget):
         """Move the search cursor to the next/prev match and scroll to it.
 
         Only meaningful while a filter is active (every visible line is then a
-        match). Wraps around the ends like a pager. Under `wrap` on, the scroll
-        target is approximate (a wrapped match spans several rows)."""
-        row = self._buffer.jump(delta)
-        if row is None:
+        match). Wraps around the ends like a pager."""
+        # Writes deferred until the view had a size may have trimmed since.
+        self._fit_matches()
+        if self._buffer.jump(delta) is None:
             return
+        view = self._view
+        row = self._buffer.match_row(view.line_starts, view.trimmed_rows)
         self._view.scroll_to(y=row, animate=False)
         self._update_header()
 
@@ -360,14 +455,14 @@ class LogPane(Widget):
     def _start_follow(self) -> None:
         if not self._stream_factory:
             return
-        self._generation += 1
-        generation = self._generation
+        with self._pending_lock:
+            self._generation += 1
+            generation = self._generation
+            self._pending = self._new_pending()
         log_stream = self._stream_factory(self._container_id, self._options)
         self._log_stream = log_stream
         self._following = True
         self._paused = False
-        with self._pending_lock:
-            self._pending = []
         threading.Thread(
             target=self._stream_logs, args=(generation, log_stream), daemon=True
         ).start()
@@ -380,14 +475,14 @@ class LogPane(Widget):
         line. `_drain_pending` (a UI-side timer) and `_on_stream_ended` (below)
         are the sole consumers, both running on the UI thread."""
         for line in log_stream:
-            if not self._following or self._generation != generation:
-                break
+            # Checked under the lock so a reload can't slip in before the append.
             with self._pending_lock:
+                if not self._following or self._generation != generation:
+                    break
                 self._pending.append(line)
         if self._generation == generation:
-            self._following = False
             try:
-                self.app.call_from_thread(self._on_stream_ended)
+                self.app.call_from_thread(self._on_stream_ended, generation)
             except Exception:
                 pass
 
@@ -398,17 +493,23 @@ class LogPane(Widget):
             if not self._pending:
                 return
             batch = self._pending
-            self._pending = []
+            self._pending = self._new_pending()
         self._ingest_batch(batch)
         self._update_header()
 
-    def _on_stream_ended(self) -> None:
+    def _on_stream_ended(self, generation: int) -> None:
         """The stream is done (or was superseded) — flush any residual lines
         before reflecting "stream ended" in the header, so nothing queued
         right before the end is silently dropped. Also stops the drain timer:
         `_start_follow`/`stop_follow` are the only other places that would
         otherwise stop it, so a naturally-finished stream would leave it
-        ticking at 20Hz for no reason until the pane is reloaded or closed."""
+        ticking at 20Hz for no reason until the pane is reloaded or closed.
+
+        A newer stream may have started while this call was queued, so it
+        only applies to the generation that ended."""
+        if generation != self._generation:
+            return
+        self._following = False
         if self._drain_timer is not None:
             self._drain_timer.stop()
             self._drain_timer = None

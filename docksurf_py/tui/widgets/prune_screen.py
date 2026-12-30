@@ -428,7 +428,7 @@ class PruneScreen(ModalScreen[str | None]):
         self.state.set_candidates(candidates, pending)
         if not self._paintable:
             return
-        if self._mode in (BROWSE, CONFIRM):
+        if self._mode == BROWSE:
             self._paint_disk()
             self._update_targets()
             self._load_preview()

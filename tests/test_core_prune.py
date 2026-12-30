@@ -26,6 +26,7 @@ from docksurf_py.core.state.prune import (
     NETWORKS,
     UNUSED_IMAGES,
     VOLUMES,
+    Candidate,
     PruneState,
     build_candidates,
     parse_docker_duration,
@@ -219,7 +220,6 @@ class TestState(unittest.TestCase):
         self.assertEqual(
             s.unknown_sizes, 1
         )  # the anonymous volume; networks have no size
-        self.assertTrue(s.has_data_loss)
 
     def test_image_counts_only_when_every_tag_is_ticked(self) -> None:
         first, second = self.state.visible(UNUSED_IMAGES)
@@ -239,7 +239,7 @@ class TestState(unittest.TestCase):
         self.assertEqual(self.state.selected_bytes(UNUSED_IMAGES), 200)
 
     def test_reconcile_keeps_user_ticks_and_defaults_new_items(self) -> None:
-        self.state.select_none(CONTAINERS)
+        self.state.toggle_target(CONTAINERS)
         snap = _snapshot()
         snap.containers.append(
             replace(make_container("newer", running=False), exited_hint="1 day ago")
@@ -259,6 +259,38 @@ def _docker() -> MagicMock:
         "ok", reclaimed_bytes=1400, removed_count=3
     )
     return docker
+
+
+class TestSummaryCost(unittest.TestCase):
+    def test_the_estimate_reads_each_candidate_a_constant_number_of_times(
+        self,
+    ) -> None:
+        reads: list[int] = []
+
+        class Counted(Candidate):
+            def __getattribute__(self, name: str):
+                if name == "group":
+                    reads.append(1)
+                return super().__getattribute__(name)
+
+        cands = [
+            Counted(
+                UNUSED_IMAGES,
+                f"k{n}",
+                f"r{n}:t",
+                "id",
+                10,
+                1,
+                group=f"g{n}",
+                group_total=1,
+            )
+            for n in range(100)
+        ]
+        state = PruneState({UNUSED_IMAGES: cands})
+        state.select_all(UNUSED_IMAGES)
+        reads.clear()
+        self.assertEqual(state.summary().estimated_bytes, 1000)
+        self.assertLessEqual(len(reads), 5 * len(cands))
 
 
 class TestPlanAndRun(unittest.TestCase):

@@ -129,7 +129,9 @@ def _container_pill_line(
             facts.append(fg(p, "muted", f"exited {c.exit_code}"))
         age = compact_age(c.status)
         if age != "—":
-            facts.append(fg(p, "muted", age))
+            # A paused container's status still reads `Up …`.
+            prefix = "up " if c.status.startswith("Up") else ""
+            facts.append(fg(p, "muted", prefix + age))
     if detail is not None:
         n = detail.restart_count
         facts.append(fg(p, "warning" if n else "muted", _plural(n, "restart")))

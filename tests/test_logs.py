@@ -1,7 +1,8 @@
-"""Unit tests for the log-viewer data path (docker.py) and render helpers
-(widgets.py) — no running app, no real Docker daemon."""
+"""Unit tests for the log-viewer data path and render helpers — no running app,
+no real Docker daemon."""
 
 import unittest
+from unittest.mock import MagicMock, PropertyMock, patch
 
 from docksurf_py.core.docker import LogStream, _split_timestamp, _strip_ansi
 from docksurf_py.core.render.logs import render_log_line
@@ -154,6 +155,56 @@ class BufferToTextTests(unittest.TestCase):
     def test_omits_timestamps_when_disabled(self) -> None:
         lines = [LogLine(text="up", ts="2024-01-01T00:00:00Z")]
         self.assertEqual(buffer_to_text(lines, show_ts=False), "up")
+
+
+class StaleLogPumpTests(unittest.TestCase):
+    """A superseded pump thread must not touch the stream that replaced it."""
+
+    def test_a_late_end_of_stream_leaves_the_new_drain_timer_running(self) -> None:
+        pane = LogPane()
+        pane._generation, pane._following = 1, True
+        queued: list = []
+        app = MagicMock()
+        app.call_from_thread = lambda fn, *args: queued.append((fn, args))
+        with patch.object(LogPane, "app", new_callable=PropertyMock, return_value=app):
+            pane._stream_logs(1, iter([]))
+        timer = MagicMock()
+        pane._generation, pane._following, pane._drain_timer = 2, True, timer
+
+        for fn, args in queued:  # the UI thread gets to it after the reload
+            fn(*args)
+
+        timer.stop.assert_not_called()
+        self.assertTrue(pane._following)
+
+    def test_a_reload_between_check_and_append_drops_the_old_line(self) -> None:
+        pane = LogPane()
+        pane._generation, pane._following = 1, True
+
+        class ReloadsOnAcquire:
+            def __enter__(_self) -> None:
+                pane._generation = 2
+
+            def __exit__(_self, *exc) -> None:
+                pass
+
+        pane._pending_lock = ReloadsOnAcquire()
+        pane._stream_logs(1, iter([LogLine(text="old")]))
+
+        self.assertEqual(len(pane._pending), 0)
+
+
+class PendingLinesBoundTests(unittest.TestCase):
+    def test_undrained_lines_are_capped_at_the_newest(self) -> None:
+        # Nothing drains while the app is suspended for an exec shell.
+        pane = LogPane()
+        pane._generation, pane._following = 1, True
+        total = LOG_BUFFER_MAXLEN + 10
+        with patch.object(LogPane, "app", new_callable=PropertyMock):
+            pane._stream_logs(1, (LogLine(text=str(i)) for i in range(total)))
+
+        self.assertEqual(len(pane._pending), LOG_BUFFER_MAXLEN)
+        self.assertEqual(pane._pending[-1].text, str(total - 1))
 
 
 class LogBufferBoundTests(unittest.TestCase):

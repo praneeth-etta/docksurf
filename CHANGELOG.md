@@ -13,6 +13,36 @@ PyPI publish workflow.
 
 ## [Unreleased]
 
+### Changed
+- Auto-refresh now runs about every 2 s during a steady stream of Docker events,
+  where it used to wait for them to stop.
+- Container search matches the name, image, state and health, but no longer the
+  status text, so exit codes can't be searched.
+- The log view keeps the newest 20,000 rows.
+- Textual 8.2.6 or newer is now required.
+- `docker` commands now time out: 30 minutes for copy and Compose up, 10 minutes
+  for other Compose actions, 60 s for Compose config and 10 s for the exec shell
+  check.
+
+### Fixed
+- Stopped containers show their age again, and uptime sort orders them.
+- Images from a registry with a port are split into repository and tag
+  correctly.
+- Deleting a single item no longer freezes the app, and a second delete is
+  refused while one is running.
+- The side log panel no longer gets stuck on "following" with nothing in it.
+- The log view no longer grows without limit, and `n`/`N`, the match count and
+  mouse selection stay correct as old lines are trimmed or wrapped.
+- A slow Docker call no longer shows the daemon as disconnected.
+- Compose and `docker cp` can no longer hang waiting for input, and output that
+  isn't valid UTF-8 no longer ends a rebuild.
+- A failed volume size or disk usage request shows a message instead of wiping
+  the sizes or showing zeros.
+- The rebuild progress screen is styled like the pull screen.
+- Faster footer and Prune totals when many items are marked.
+- The log file is written as UTF-8, and repeated connection failures no longer
+  fill it with tracebacks.
+
 ## [1.0.0] - 2026-12-11
 
 DockSurf's look and feel is rebuilt ("Tide"). A side column now follows your

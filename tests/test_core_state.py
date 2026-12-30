@@ -75,7 +75,7 @@ class RowKeyTests(unittest.TestCase):
         self.assertEqual(row_key(_network("net")), ("network", "net"))
 
     def test_image_tags_sharing_an_id_get_distinct_keys(self) -> None:
-        # BF-3: one image with two tags is two rows; marking/deleting one tag
+        # One image with two tags is two rows; marking/deleting one tag
         # row must not affect the other.
         latest = _image("nginx", "latest")
         stable = _image("nginx", "1.27")
@@ -94,6 +94,16 @@ class MatchesTests(unittest.TestCase):
             with self.subTest(q=q):
                 self.assertTrue(matches_container(c, q))
         self.assertFalse(matches_container(c, "postgres"))
+
+    def test_container_matches_state_and_health_but_not_the_status_text(self) -> None:
+        c = make_container("web", health="unhealthy")
+        c.status = "Up 3 days, going strong"
+        for q in ("running", "unhealthy"):
+            with self.subTest(q=q):
+                self.assertTrue(matches_container(c, q))
+        for q in ("up", "day", "go"):
+            with self.subTest(q=q):
+                self.assertFalse(matches_container(c, q))
 
     def test_query_is_expected_lowercased_by_caller(self) -> None:
         # The search controller lowercases the query once; matchers only
@@ -351,6 +361,83 @@ class LogBufferTests(unittest.TestCase):
         self.assertEqual(len(buf.ingest(_log("x2"), render=True)), 1)
         self.assertEqual(buf.match_count, 1)
         self.assertEqual(len(buf.lines), 3)
+
+    def test_evicted_matches_leave_the_count_and_keep_the_cursor_on_its_line(
+        self,
+    ) -> None:
+        buf = LogBuffer(maxlen=3)
+        buf.set_filter("a")
+        buf.ingest(_log("a1", "a2", "a3"), render=True)
+        buf.jump(1)
+        buf.jump(1)  # on a2
+        buf.ingest(_log("b"), render=True)  # a1 goes
+        self.assertEqual((buf.match_count, buf.match_cursor), (2, 0))
+        buf.ingest(_log("b", "b"), render=True)
+        self.assertEqual((buf.match_count, buf.match_cursor), (0, -1))
+        self.assertIsNone(buf.jump(1))
+
+    def test_a_batch_larger_than_the_buffer_counts_only_what_stays(self) -> None:
+        buf = LogBuffer(maxlen=3)
+        buf.set_filter("a")
+        buf.ingest(_log("a1", "a2", "a3", "a4", "a5"), render=True)
+        self.assertEqual(buf.match_count, 3)
+
+    def test_eviction_while_paused_only_drops_counted_matches(self) -> None:
+        buf = LogBuffer(maxlen=3)
+        buf.set_filter("a")
+        buf.ingest(_log("a1", "a2"), render=True)
+        buf.ingest(_log("a3", "a4"), render=False)  # a1 goes, a3/a4 unseen
+        self.assertEqual(buf.match_count, 1)
+
+    def test_matches_trimmed_from_the_view_are_not_counted_or_visited(self) -> None:
+        buf = LogBuffer(maxlen=5)
+        buf.set_filter("a")
+        buf.ingest(_log("a1", "a2", "a3", "a4", "a5"), render=True)
+        buf.jump(-1)  # on a5
+        buf.fit_view(2)  # the view only holds a4 and a5
+        self.assertEqual((buf.match_count, buf.match_cursor), (2, 1))
+        self.assertEqual(buf.jump(1), 0)  # wraps to a4, not to a1
+        # Evicting hidden a1..a3 must not take them off the count again.
+        buf.ingest(_log("b", "b", "b"), render=True)
+        self.assertEqual((buf.match_count, buf.match_cursor), (2, 0))
+        buf.ingest(_log("b"), render=True)  # now a4 goes
+        self.assertEqual(buf.match_count, 1)
+
+    def test_re_rendering_keeps_the_cursor_on_its_match(self) -> None:
+        buf = LogBuffer()
+        buf.set_filter("a")
+        buf.ingest(_log("a1", "a2", "a3"), render=True)
+        buf.fit_view(2)
+        buf.jump(1)  # a2
+        buf.render_all()
+        self.assertEqual((buf.match_count, buf.match_cursor), (3, 1))
+
+    def test_clear_empties_the_match_count(self) -> None:
+        buf = LogBuffer()
+        buf.set_filter("a")
+        buf.ingest(_log("a1"), render=True)
+        buf.clear()
+        self.assertEqual((len(buf.lines), buf.match_count, buf.filter), (0, 0, "a"))
+
+    def test_match_rows_are_counted_from_the_end_of_the_view(self) -> None:
+        buf = LogBuffer(maxlen=3)
+        buf.set_filter("a")
+        buf.ingest(_log("a1", "a2", "a3"), render=True)
+        buf.ingest(_log("b"), render=True)
+        buf.jump(1)  # a2, the older of the two still buffered
+        # The view still shows a1 above them.
+        self.assertEqual(buf.match_row([0, 1, 2], 0), 1)
+
+    def test_match_row_is_where_a_wrapped_match_starts(self) -> None:
+        buf = LogBuffer()
+        buf.set_filter("a")
+        buf.ingest(_log("a1", "a2", "a3"), render=True)
+        buf.jump(1)
+        buf.jump(1)  # a2
+        self.assertEqual(buf.match_row([0, 3, 6], 0), 3)
+        self.assertEqual(buf.match_row([0, 3, 6], 2), 1)  # two rows trimmed
+        # a1 and a2 trimmed out of the view altogether.
+        self.assertEqual(buf.match_row([6], 7), 0)
 
     def test_jump_wraps_and_noops_without_matches(self) -> None:
         buf = LogBuffer()

@@ -1,8 +1,11 @@
 """Pure tests for tui helpers: network summaries, log selection, opening a port."""
 
 import inspect
+import subprocess
+import tempfile
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from docksurf_py.core.models import (
     Container,
@@ -15,9 +18,12 @@ from docksurf_py.core.render.topology import (
     network_members,
 )
 from docksurf_py.tui.actions import (
+    ContainerActionHandler,
     _open_in_browser,
 )
 from docksurf_py.tui.actions.clipboard import _yank_fields
+from docksurf_py.tui.actions.volumes import VolumeActionHandler
+from docksurf_py.tui.app import main
 from docksurf_py.tui.widgets import (
     SelectableRichLog,
 )
@@ -136,7 +142,7 @@ class OpenInBrowserTests(unittest.TestCase):
 
     def test_wsl_with_explorer_shells_to_explorer_exe(self) -> None:
         with (
-            patch("docksurf_py.tui.actions.container._is_wsl", return_value=True),
+            patch("docksurf_py.tui.actions.container.is_wsl", return_value=True),
             patch(
                 "docksurf_py.tui.actions.container.shutil.which",
                 return_value="/mnt/c/Windows/explorer.exe",
@@ -147,13 +153,16 @@ class OpenInBrowserTests(unittest.TestCase):
             result = _open_in_browser("http://localhost:8080")
         self.assertTrue(result)
         run.assert_called_once_with(
-            ["explorer.exe", "http://localhost:8080"], check=False
+            ["explorer.exe", "http://localhost:8080"],
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=5,
         )
         browser_open.assert_not_called()
 
     def test_non_wsl_falls_back_to_webbrowser(self) -> None:
         with (
-            patch("docksurf_py.tui.actions.container._is_wsl", return_value=False),
+            patch("docksurf_py.tui.actions.container.is_wsl", return_value=False),
             patch("docksurf_py.tui.actions.container.subprocess.run") as run,
             patch(
                 "docksurf_py.tui.actions.container.webbrowser.open", return_value=True
@@ -166,7 +175,7 @@ class OpenInBrowserTests(unittest.TestCase):
 
     def test_wsl_without_explorer_falls_back_to_webbrowser(self) -> None:
         with (
-            patch("docksurf_py.tui.actions.container._is_wsl", return_value=True),
+            patch("docksurf_py.tui.actions.container.is_wsl", return_value=True),
             patch("docksurf_py.tui.actions.container.shutil.which", return_value=None),
             patch(
                 "docksurf_py.tui.actions.container.webbrowser.open", return_value=True
@@ -178,7 +187,7 @@ class OpenInBrowserTests(unittest.TestCase):
 
     def test_explorer_launch_failure_returns_false(self) -> None:
         with (
-            patch("docksurf_py.tui.actions.container._is_wsl", return_value=True),
+            patch("docksurf_py.tui.actions.container.is_wsl", return_value=True),
             patch(
                 "docksurf_py.tui.actions.container.shutil.which",
                 return_value="/mnt/c/Windows/explorer.exe",
@@ -204,3 +213,67 @@ class ResourceTableHookTests(unittest.TestCase):
         self.assertIn("_get_row_style", vars(ResourceTable))
         params = list(inspect.signature(DataTable._get_row_style).parameters)
         self.assertEqual(params, ["self", "row_index", "base_style"])
+
+
+class VolumeSizeFailureTests(unittest.TestCase):
+    def test_failed_fetch_keeps_cached_sizes_and_warns(self) -> None:
+        handler = MagicMock()
+        VolumeActionHandler._apply_volume_sizes(handler, None)
+        handler._details.set_volume_sizes.assert_not_called()
+        handler.notify.assert_called_once_with(
+            "Could not get volume sizes", severity="warning"
+        )
+
+
+class ExecProbeTests(unittest.TestCase):
+    """The shell probe runs behind the TUI, unlike the exec session itself."""
+
+    def test_probe_closes_stdin(self) -> None:
+        with patch("docksurf_py.tui.actions.container.subprocess.run") as run:
+            run.return_value = MagicMock(returncode=0)
+            self.assertTrue(ContainerActionHandler._container_has_shell("abc", "sh"))
+        self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+
+
+class SubprocessTimeoutTests(unittest.TestCase):
+    def test_hung_shell_probe_counts_as_no_shell(self) -> None:
+        with patch(
+            "docksurf_py.tui.actions.container.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(["docker"], 10),
+        ) as run:
+            self.assertFalse(ContainerActionHandler._container_has_shell("abc", "sh"))
+        self.assertEqual(run.call_args.kwargs["timeout"], 10)
+
+    def test_hung_explorer_returns_false(self) -> None:
+        with (
+            patch("docksurf_py.tui.actions.container.is_wsl", return_value=True),
+            patch(
+                "docksurf_py.tui.actions.container.shutil.which",
+                return_value="/mnt/c/Windows/explorer.exe",
+            ),
+            patch(
+                "docksurf_py.tui.actions.container.subprocess.run",
+                side_effect=subprocess.TimeoutExpired(["explorer.exe"], 5),
+            ) as run,
+        ):
+            self.assertFalse(_open_in_browser("http://localhost:8080"))
+        self.assertEqual(run.call_args.kwargs["timeout"], 5)
+
+
+class LogFileEncodingTests(unittest.TestCase):
+    def test_log_file_is_written_as_utf8(self) -> None:
+        app = "docksurf_py.tui.app"
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch(f"{app}.DATA_DIR", Path(tmp)),
+            patch(f"{app}._parse_args"),
+            patch(f"{app}.load_config"),
+            patch(f"{app}.load_session"),
+            patch(f"{app}.DockSurfApp"),
+            patch("docksurf_py.core.docker.DockerClient"),
+            patch(f"{app}.logging.basicConfig") as basic_config,
+        ):
+            main()
+            (handler,) = basic_config.call_args.kwargs["handlers"]
+            handler.close()
+        self.assertEqual(handler.encoding, "utf-8")

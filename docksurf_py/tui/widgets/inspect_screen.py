@@ -60,7 +60,7 @@ class InspectScreen(ModalScreen):
     def _on_filter_changed(self, event: Input.Changed) -> None:
         # Debounced like LogPane's own filter (widgets/log_pane.py) — a JSON
         # dump can be long, and re-rendering it on every keystroke otherwise
-        # repopulates the whole view per character typed (PATCH_WORK.md P-7).
+        # repopulates the whole view per character typed.
         self._filter = event.value
         if self._filter_timer is not None:
             self._filter_timer.stop()

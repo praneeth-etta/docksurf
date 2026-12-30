@@ -8,13 +8,12 @@ from the same planners the tabs use, and `run_prune` runs them (blocking: call i
 from a worker thread) into a `PruneReport`. Nothing here notifies or prompts.
 """
 
-import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Mapping
 
-from docksurf_py.core.docker.format import _parse_docker_ts
+from docksurf_py.core.docker.format import _parse_docker_ts, parse_docker_duration
 from docksurf_py.core.models import (
     CommandErrorKind,
     CommandResult,
@@ -111,33 +110,6 @@ class Candidate:
     anonymous: bool = False
     group: str = ""
     group_total: int = 1
-
-
-_HINT_UNITS = {
-    "second": 1,
-    "minute": 60,
-    "hour": 3600,
-    "day": _DAY,
-    "week": 7 * _DAY,
-    "month": 30 * _DAY,
-    "year": 365 * _DAY,
-}
-_HINT_RE = re.compile(
-    r"^(?:about\s+)?(?P<n>\d+|a|an|less than a)\s+"
-    r"(?P<unit>second|minute|hour|day|week|month|year)s?(?:\s+ago)?$",
-    re.IGNORECASE,
-)
-
-
-def parse_docker_duration(text: str) -> int | None:
-    """Seconds in Docker's human duration ("5 hours ago", "About an hour ago",
-    "Less than a second ago"), or None when it isn't one."""
-    match = _HINT_RE.match(text.strip())
-    if not match:
-        return None
-    count = match["n"].lower()
-    n = int(count) if count.isdigit() else (0 if count == "less than a" else 1)
-    return n * _HINT_UNITS[match["unit"].lower()]
 
 
 def age_since(timestamp: str, now: datetime) -> int | None:
@@ -305,7 +277,6 @@ class SelectionSummary:
     counts: dict[str, int]
     estimated_bytes: int
     unknown_sizes: int
-    has_data_loss: bool
 
     @property
     def total(self) -> int:
@@ -421,7 +392,7 @@ class PruneState:
             estimated += _estimate_bytes(chosen)
             if spec.sized:
                 unknown += sum(1 for c in chosen if c.size_bytes is None)
-        return SelectionSummary(counts, estimated, unknown, VOLUMES in counts)
+        return SelectionSummary(counts, estimated, unknown)
 
     # --- Changes -------------------------------------------------------------
 
@@ -450,9 +421,6 @@ class PruneState:
     def select_all(self, target: str) -> None:
         self._set_target(target, True)
 
-    def select_none(self, target: str) -> None:
-        self._set_target(target, False)
-
     def select_all_safe(self) -> None:
         """Tick everything in the targets whose risk is `safe`."""
         for spec in TARGETS:
@@ -475,17 +443,18 @@ def _estimate_bytes(chosen: list[Candidate]) -> int:
     total = 0
     by_group: Counter[str] = Counter()
     group_size: dict[str, int] = {}
+    group_total: dict[str, int] = {}
     for c in chosen:
         if c.size_bytes is None:
             continue
         if c.group:
             by_group[c.group] += 1
             group_size[c.group] = c.size_bytes
+            group_total[c.group] = c.group_total
         else:
             total += c.size_bytes
     for group, n in by_group.items():
-        needed = next(c.group_total for c in chosen if c.group == group)
-        if n >= needed:
+        if n >= group_total[group]:
             total += group_size[group]
     return total
 

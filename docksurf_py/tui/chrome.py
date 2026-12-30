@@ -4,8 +4,6 @@ filter placeholder) from current state. ChromeController is a mixin composed
 into DockSurfApp; the text itself comes from `core.render.chrome`.
 """
 
-from typing import TYPE_CHECKING
-
 from rich.text import Text
 from textual.geometry import Size
 from textual.widgets import TabbedContent
@@ -43,6 +41,7 @@ from docksurf_py.core.state.status import RunState, classify, partition_counts
 from docksurf_py.core.state.tables import RowGroup
 from docksurf_py.core.state.view import LayoutMode
 from docksurf_py.core.types import SafeMarkup, TabID
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.ids import (
     BOTTOM_BAR_ID,
     CHIP_BAR_ID,
@@ -62,16 +61,8 @@ from docksurf_py.tui.widgets import (
     TopBar,
 )
 
-if TYPE_CHECKING:
-    from docksurf_py.tui.app import AppContext
 
-    _Base = AppContext
-else:
-    # Real runtime base is `object` — see app.py's `AppContext` docstring.
-    _Base = object
-
-
-class ChromeController(_Base):
+class ChromeController(MixinBase):
     """Keeps the frame in step with the snapshot, cursor, tab, marks,
     connection and theme. Every method is cheap and safe to call redundantly."""
 

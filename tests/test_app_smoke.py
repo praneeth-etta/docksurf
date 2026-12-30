@@ -4,14 +4,18 @@ else is covered by the core unit tests. Real key presses and clicks, not direct
 action calls, so a dead `@on` decorator or a wrong binding fails here.
 Assertions run inside the `run_test()` block (teardown resets live state)."""
 
+import threading
+import time
 import unittest
 from dataclasses import replace
 
+from textual.containers import Vertical
 from textual.widgets import DataTable, TabbedContent
 
 from docksurf_py.core.config import Config
 from docksurf_py.core.connection import ConnectionState
 from docksurf_py.core.models import (
+    CommandResult,
     DiskUsageEntry,
     DockerSnapshot,
     Image,
@@ -21,17 +25,22 @@ from docksurf_py.core.models import (
     Volume,
 )
 from docksurf_py.core.session import SessionState
+from docksurf_py.core.state.logs import LOG_BUFFER_MAXLEN, LogBuffer
 from docksurf_py.core.state.view import LayoutMode
-from docksurf_py.core.types import TabID
+from docksurf_py.core.types import LogLine, TabID
 from docksurf_py.tui.app import DockSurfApp
 from docksurf_py.tui.ids import (
     BOTTOM_BAR_ID,
     BTN_CANCEL_ID,
     BTN_CONFIRM_ID,
+    BUILD_PROGRESS_VIEW_ID,
     CONFIRM_FORCE_CHECKBOX_ID,
     LIST_PANEL_ID,
+    LOG_PANE_ID,
+    LOG_PANE_VIEW_ID,
     PRUNE_PREVIEW_ID,
     PRUNE_TARGETS_ID,
+    PULL_PROGRESS_VIEW_ID,
     SEARCH_BAR_ID,
     SIDE_COLUMN_ID,
     TOP_BAR_ID,
@@ -41,9 +50,14 @@ from docksurf_py.tui.widgets import (
     ConfirmDialog,
     HelpScreen,
     InspectScreen,
+    LogPane,
     PruneScreen,
+    SelectableRichLog,
+    SystemDfScreen,
     WhaleScreen,
 )
+from docksurf_py.tui.widgets.build_progress_screen import BuildProgressScreen
+from docksurf_py.tui.widgets.pull_progress_screen import PullProgressScreen
 from tests.helpers import (
     _CONNECTED_STATE,
     EMPTY_SNAPSHOT,
@@ -237,6 +251,36 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
                 3.0,
             )
 
+    async def test_a_slow_delete_leaves_the_ui_free_and_refuses_a_second(
+        self,
+    ) -> None:
+        app, svc = _app()
+        release = threading.Event()
+        removed: list[str] = []
+
+        def slow_remove(container_id: str, force: bool = False) -> CommandResult:
+            removed.append(container_id)
+            release.wait(2.0)
+            return CommandResult.success()
+
+        svc.remove_container = slow_remove  # type: ignore[method-assign]
+        async with app.run_test(size=(160, 40)) as pilot:
+            await self._open_delete_dialog(app, pilot)
+            started = time.monotonic()
+            await pilot.press("y")
+            await wait_until(lambda: removed == ["db"], 3.0)
+            await pilot.press("d")
+            await pilot.pause(0.2)
+            self.assertLess(time.monotonic() - started, 1.5)
+            self.assertFalse(_has(app, ConfirmDialog))
+            release.set()
+            await wait_until(
+                lambda: any("Removed" in n.message for n in app._notifications), 3.0
+            )
+            await pilot.press("d")
+            await wait_until(lambda: _has(app, ConfirmDialog), 2.0)
+            self.assertEqual(removed, ["db"])
+
     async def _open_delete_dialog(self, app, pilot, name="db"):
         table = await _ready(app, pilot)
         _move_to(app, table, name)
@@ -290,6 +334,32 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press("y")
             await wait_until(
                 lambda: ("remove_container", "web", False) in svc.calls, 3.0
+            )
+
+    async def test_a_running_bulk_delete_refuses_a_second_delete(self) -> None:
+        app, svc = _app()
+        release = threading.Event()
+        removed: list[str] = []
+
+        def slow_remove(container_id: str, force: bool = False) -> CommandResult:
+            removed.append(container_id)
+            release.wait(2.0)
+            return CommandResult.success()
+
+        svc.remove_container = slow_remove  # type: ignore[method-assign]
+        async with app.run_test(size=(160, 40)) as pilot:
+            table = await _ready(app, pilot)
+            _move_to(app, table, "db")
+            await pilot.press("space", "d")
+            await wait_until(lambda: _has(app, ConfirmDialog), 2.0)
+            await pilot.press("y")
+            await wait_until(lambda: removed == ["db"], 3.0)
+            await pilot.press("d")
+            await pilot.pause(0.2)
+            self.assertFalse(_has(app, ConfirmDialog))
+            release.set()
+            await wait_until(
+                lambda: any("Deleted" in n.message for n in app._notifications), 3.0
             )
 
     async def test_the_confirm_buttons_show_their_keys(self) -> None:
@@ -569,6 +639,210 @@ class ImageReclaimTests(unittest.IsolatedAsyncioTestCase):
                 4.0,
             )
             self.assertEqual(len(reads), 2)
+
+
+class DiskUsageScreenTests(unittest.IsolatedAsyncioTestCase):
+    async def test_w_reports_a_failed_df_instead_of_showing_zeros(self) -> None:
+        # MockDockerService stays connected and returns no entries, which is
+        # what a timed out `df` looks like.
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            await pilot.press("w")
+            await wait_until(
+                lambda: any(n.severity == "error" for n in app._notifications), 3.0
+            )
+            await pilot.pause()
+            self.assertFalse(_has(app, SystemDfScreen))
+
+
+class ProgressScreenTests(unittest.IsolatedAsyncioTestCase):
+    async def test_the_rebuild_screen_is_laid_out_like_the_pull_screen(self) -> None:
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            sizes = []
+            for screen, view in (
+                (PullProgressScreen("pull"), PULL_PROGRESS_VIEW_ID),
+                (BuildProgressScreen("build"), BUILD_PROGRESS_VIEW_ID),
+            ):
+                await app.push_screen(screen)
+                await pilot.pause()
+                box = screen.query_one(Vertical)
+                log = screen.query_one(f"#{view}")
+                sizes.append((box.region, log.region))
+                screen.dismiss()
+                await pilot.pause()
+            self.assertEqual(sizes[1], sizes[0])
+
+
+class AutoRefreshTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_steady_event_stream_still_refreshes(self) -> None:
+        fetches: list[int] = []
+
+        def fetch() -> DockerSnapshot:
+            fetches.append(1)
+            return _snapshot()
+
+        app = DockSurfApp(docker=MockDockerService(fetch))
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            before = len(fetches)
+            for _ in range(30):  # one event every 0.1s, closer than the debounce
+                app._on_docker_event("container")
+                await pilot.pause(0.1)
+            self.assertGreater(len(fetches), before)
+
+
+class LogViewCapTests(unittest.IsolatedAsyncioTestCase):
+    async def test_the_view_is_capped_and_a_mouse_selection_follows_its_text(
+        self,
+    ) -> None:
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            pane = app.query_one(f"#{LOG_PANE_ID}", LogPane)
+            view = app.query_one(f"#{LOG_PANE_VIEW_ID}", SelectableRichLog)
+            await wait_until(lambda: pane._container_id and not pane._following, 3.0)
+            self.assertEqual(view.max_lines, LOG_BUFFER_MAXLEN)
+            view.max_lines = 50  # the same trimming, without 20k writes
+            pane.clear_log()
+            pane._ingest_batch([LogLine(text=f"line-{i:03d}") for i in range(200)])
+            await pilot.pause()
+            self.assertEqual(len(view.lines), 50)
+            self.assertEqual(view.lines[0].text.strip(), "line-150")
+
+            await pilot.mouse_down(view, offset=(1, 3))
+            await pilot.hover(view, offset=(9, 3))
+            await pilot.mouse_up(view, offset=(9, 3))
+            selected = app.screen.get_selected_text()
+            self.assertIn("ine-", selected or "")
+
+            pane._ingest_batch([LogLine(text=f"new-{i}") for i in range(5)])
+            await pilot.pause()
+            self.assertEqual(app.screen.get_selected_text(), selected)
+
+            # Once the selected line itself is trimmed away, so is the selection.
+            pane._ingest_batch([LogLine(text=f"more-{i}") for i in range(60)])
+            await pilot.pause()
+            self.assertFalse(app.screen.get_selected_text())
+
+    async def test_a_drag_in_progress_stays_anchored_on_its_text(self) -> None:
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            pane = app.query_one(f"#{LOG_PANE_ID}", LogPane)
+            view = app.query_one(f"#{LOG_PANE_VIEW_ID}", SelectableRichLog)
+            await wait_until(lambda: pane._container_id and not pane._following, 3.0)
+            view.max_lines = 50
+            pane.clear_log()
+            pane._ingest_batch([LogLine(text=f"line-{i:03d}") for i in range(50)])
+            await pilot.pause()
+
+            await pilot.mouse_down(view, offset=(1, 3))
+            await pilot.hover(view, offset=(9, 3))
+            selected = app.screen.get_selected_text() or ""
+            self.assertIn("ine-", selected)
+
+            pane._ingest_batch([LogLine(text=f"new-{i}") for i in range(5)])
+            await pilot.pause()
+            self.assertEqual(app.screen.get_selected_text(), selected)
+            # The next mouse move rebuilds the selection from the drag anchor.
+            await pilot.hover(view, offset=(8, 3))
+            extended = app.screen.get_selected_text() or ""
+            self.assertEqual(extended.split("\n")[0], selected)
+            await pilot.mouse_up(view, offset=(8, 3))
+
+
+class LogMatchJumpTests(unittest.IsolatedAsyncioTestCase):
+    async def test_n_lands_on_a_buffered_match_after_older_ones_are_evicted(
+        self,
+    ) -> None:
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            pane = app.query_one(f"#{LOG_PANE_ID}", LogPane)
+            view = app.query_one(f"#{LOG_PANE_VIEW_ID}", SelectableRichLog)
+            await wait_until(lambda: pane._container_id and not pane._following, 3.0)
+            pane._buffer = LogBuffer(maxlen=100)
+            view.max_lines = 100
+            pane.clear_log()
+            pane._buffer.set_filter("hit")
+            pane._ingest_batch([LogLine(text=f"hit-{i:02d}") for i in range(60)])
+            pane._ingest_batch([LogLine(text="noise") for _ in range(80)])
+            await pilot.pause()
+            self.assertEqual(pane._buffer.match_count, 20)  # hit-40 .. hit-59
+
+            view.focus()
+            await pilot.press("n")  # the first buffered match
+            await pilot.pause()
+            top = view.lines[view.scroll_offset.y].text.strip()
+            self.assertEqual(top, "hit-40")
+
+    async def test_n_skips_wrapped_matches_the_view_has_trimmed(self) -> None:
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            pane = app.query_one(f"#{LOG_PANE_ID}", LogPane)
+            view = app.query_one(f"#{LOG_PANE_VIEW_ID}", SelectableRichLog)
+            await wait_until(lambda: pane._container_id and not pane._following, 3.0)
+            view.max_lines = 50
+            pane.clear_log()
+            pane.toggle_wrap()
+            pane._buffer.set_filter("hit")
+            lines = [LogLine(text=f"hit-{i:02d} " + "word " * 60) for i in range(40)]
+            pane._ingest_batch(lines)
+            await pilot.pause()
+            self.assertEqual(pane._buffer.match_count, len(view.line_starts))
+            self.assertLess(pane._buffer.match_count, 40)
+
+            def top() -> str:
+                return view.lines[view.scroll_offset.y].text.split()[0]
+
+            view.focus()
+            await pilot.press("n")
+            await pilot.pause()
+            first = top()
+            await pilot.press("n")
+            await pilot.pause()
+            self.assertNotEqual(top(), first)
+
+    async def test_n_lands_on_each_match_when_matches_wrap(self) -> None:
+        app, _ = _app()
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _ready(app, pilot)
+            pane = app.query_one(f"#{LOG_PANE_ID}", LogPane)
+            view = app.query_one(f"#{LOG_PANE_VIEW_ID}", SelectableRichLog)
+            await wait_until(lambda: pane._container_id and not pane._following, 3.0)
+            pane.clear_log()
+            pane.toggle_wrap()
+            pane._buffer.set_filter("hit")
+            lines = [LogLine(text=f"hit-{i:02d} " + "word " * 60) for i in range(40)]
+            pane._ingest_batch(lines)
+            await pilot.pause()
+            self.assertGreater(len(view.lines), 80)  # the matches do wrap
+
+            def top() -> str:
+                return view.lines[view.scroll_offset.y].text.split()[0]
+
+            view.focus()
+            for expected in ("hit-00", "hit-01", "hit-02"):
+                await pilot.press("n")
+                await pilot.pause()
+                self.assertEqual(top(), expected)
+
+            # Trimming the view moves the later matches up.
+            view.max_lines = len(view.lines)
+            pane._ingest_batch([LogLine(text="hit-40 " + "word " * 60)])
+            await pilot.press("n")
+            await pilot.pause()
+            self.assertEqual(top(), "hit-03")
+
+            # So does re-rendering.
+            pane.toggle_timestamps()
+            await pilot.press("n")
+            await pilot.pause()
+            self.assertEqual(top(), "hit-04")
 
 
 class ResizeTests(unittest.IsolatedAsyncioTestCase):

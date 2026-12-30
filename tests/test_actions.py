@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import AsyncMock, MagicMock
 
 from docksurf_py.core.state.ops import (
     EXEC_SHELL_CANDIDATES,
@@ -6,6 +7,7 @@ from docksurf_py.core.state.ops import (
     build_exec_argv,
     select_exec_shell,
 )
+from docksurf_py.tui.actions.images import ImageActionHandler
 from tests.test_compose import make_container
 
 
@@ -107,6 +109,28 @@ class BuildCpPathsTests(unittest.TestCase):
         # "webworker:" isn't "web:" -- must not be mistaken for the
         # container prefix just because it starts with the same letters.
         self.assertIsNone(build_cp_paths(c, "webworker:/etc/hosts", "./hosts"))
+
+
+class PullPromptRefTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ref_is_split_into_repository_and_tag_or_digest(self) -> None:
+        digest = "sha256:" + "a" * 64
+        cases = {
+            "alpine": ("alpine", "latest"),
+            "alpine:3.20": ("alpine", "3.20"),
+            "localhost:5000/app": ("localhost:5000/app", "latest"),
+            "localhost:5000/app:v1": ("localhost:5000/app", "v1"),
+            f"alpine@{digest}": ("alpine", digest),
+            f"localhost:5000/app:v1@{digest}": ("localhost:5000/app", digest),
+        }
+        for ref, expected in cases.items():
+            with self.subTest(ref=ref):
+                app = MagicMock()
+                app.push_screen_wait = AsyncMock(return_value=[ref])
+
+                await ImageActionHandler.action_pull_image.__wrapped__(app)
+
+                app._execute_pull.assert_called_once()
+                self.assertEqual(app._execute_pull.call_args.args[1:], expected)
 
 
 if __name__ == "__main__":

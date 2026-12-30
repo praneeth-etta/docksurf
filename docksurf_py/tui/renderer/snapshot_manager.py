@@ -1,6 +1,7 @@
 """SnapshotManager — background snapshot fetch and event-driven auto-refresh."""
 
 import logging
+import time
 
 from rich.markup import escape
 from textual import work
@@ -11,22 +12,22 @@ from docksurf_py.core.connection import ConnectionState
 from docksurf_py.core.models import (
     DockerSnapshot,
 )
-from docksurf_py.core.state.refresh import EventWatcher
+from docksurf_py.core.state.refresh import DEBOUNCE_SECONDS, EventWatcher
 from docksurf_py.core.state.tables import row_key
 from docksurf_py.core.types import TabID
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.ids import (
     CONNECTION_BANNER_ID,
     DETAIL_PANE_ID,
     REFRESH_LOADING_ID,
     SEARCH_BAR_ID,
 )
-from docksurf_py.tui.renderer.common import _Base
 from docksurf_py.tui.widgets import DetailPane
 
 logger = logging.getLogger(__name__)
 
 
-class SnapshotManager(_Base):
+class SnapshotManager(MixinBase):
     """Fetches Docker state in a background thread and commits it to the UI."""
 
     # Refresh bookkeeping (`self._refresh`, a core `RefreshCoordinator`) is
@@ -88,7 +89,7 @@ class SnapshotManager(_Base):
         # tabs dirty: only the active tab's table is visible, so only it is
         # repopulated now — the others are caught up lazily by `_populate_tab`
         # the moment they become active (`DockSurfApp.clear_on_tab_switch`).
-        # Cuts DataTable rebuild work ~4x per event-driven refresh (P-5).
+        # Cuts DataTable rebuild work ~4x per event-driven refresh.
         self._tables.apply_snapshot(snapshot, active)
 
         search_bar = self.query_one(f"#{SEARCH_BAR_ID}", Input)
@@ -245,9 +246,13 @@ class SnapshotManager(_Base):
         if kind in ("image", "volume"):
             self._details.mark_system_df_stale()
         # Coalesce bursts (e.g. `compose up` emits many events) into one refresh.
+        if not self._refresh.event_arrived(time.monotonic()):
+            return
         if self._refresh_debounce is not None:
             self._refresh_debounce.stop()
-        self._refresh_debounce = self.set_timer(0.4, self._debounced_refresh)
+        self._refresh_debounce = self.set_timer(
+            DEBOUNCE_SECONDS, self._debounced_refresh
+        )
 
     def _debounced_refresh(self) -> None:
         self._refresh_debounce = None

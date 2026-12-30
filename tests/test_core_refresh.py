@@ -7,6 +7,8 @@ import unittest
 
 from docksurf_py.core.connection import ConnectionState, ConnectionStatus
 from docksurf_py.core.state.refresh import (
+    DEBOUNCE_SECONDS,
+    MAX_WAIT_SECONDS,
     EventWatcher,
     RefreshCoordinator,
     is_noise_event,
@@ -44,6 +46,22 @@ class RefreshCoordinatorTests(unittest.TestCase):
         self.assertTrue(refresh.finish())
         refresh.begin()
         self.assertFalse(refresh.finish())
+
+
+class EventDebounceTests(unittest.TestCase):
+    def test_a_steady_event_stream_stops_restarting_the_debounce(self) -> None:
+        refresh = RefreshCoordinator()
+        restarts = [refresh.event_arrived(i * 0.1) for i in range(50)]
+        self.assertTrue(restarts[0])
+        last = max(i for i, restart in enumerate(restarts) if restart)
+        self.assertLessEqual(last * 0.1 + DEBOUNCE_SECONDS, MAX_WAIT_SECONDS)
+        self.assertFalse(any(restarts[last + 1 :]))
+
+    def test_a_settled_burst_starts_a_new_max_wait(self) -> None:
+        refresh = RefreshCoordinator()
+        refresh.event_arrived(0.0)
+        refresh.events_settled()
+        self.assertTrue(refresh.event_arrived(100.0))
 
 
 class ConnectionChangedTests(unittest.TestCase):

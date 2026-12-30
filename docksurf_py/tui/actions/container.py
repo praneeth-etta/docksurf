@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import platform
 import shutil
 import subprocess
 import webbrowser
@@ -12,6 +11,7 @@ from rich.markup import escape
 from textual import work
 from textual.widgets import DataTable, TabbedContent
 
+from docksurf_py.core.connection import is_wsl
 from docksurf_py.core.models import (
     CommandErrorKind,
     CommandResult,
@@ -33,7 +33,8 @@ from docksurf_py.core.state.ops import (
 )
 from docksurf_py.core.state.tables import row_key
 from docksurf_py.core.types import LogOptions, TabID
-from docksurf_py.tui.actions.common import _Base
+from docksurf_py.tui.actions.common import CONTAINER_TAB_HINT
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.ids import (
     DETAIL_PANE_ID,
     DISK_PANEL_ID,
@@ -48,7 +49,6 @@ from docksurf_py.tui.ids import (
 )
 from docksurf_py.tui.widgets import (
     ContainerPickerScreen,
-    DetailPane,
     LogOptionsScreen,
     LogPane,
     PromptField,
@@ -57,12 +57,9 @@ from docksurf_py.tui.widgets import (
 
 logger = logging.getLogger(__name__)
 
-
-def _is_wsl() -> bool:
-    try:
-        return "microsoft" in platform.uname().release.lower()
-    except OSError:
-        return False
+# Seconds. `explorer.exe` runs on the UI thread, so its limit is short.
+_EXPLORER_TIMEOUT = 5
+_SHELL_PROBE_TIMEOUT = 10
 
 
 def _open_in_browser(url: str) -> bool:
@@ -74,21 +71,24 @@ def _open_in_browser(url: str) -> bool:
     to `explorer.exe` (the standard way to reach the Windows host browser)
     first; fall back to `webbrowser.open()` everywhere else.
     """
-    if _is_wsl() and shutil.which("explorer.exe"):
+    if is_wsl() and shutil.which("explorer.exe"):
         try:
             # explorer.exe exits non-zero even on success when given a URL —
             # only a launch failure (e.g. missing binary) is a real error.
-            subprocess.run(["explorer.exe", url], check=False)
+            subprocess.run(
+                ["explorer.exe", url],
+                check=False,
+                stdin=subprocess.DEVNULL,
+                timeout=_EXPLORER_TIMEOUT,
+            )
             return True
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             return False
     return webbrowser.open(url)
 
 
-class ContainerActionHandler(_Base):
+class ContainerActionHandler(MixinBase):
     """Start, stop, restart, exec, and log actions scoped to containers."""
-
-    _CONTAINER_TAB_HINT = "Switch to the Containers tab and select a container"
 
     def _sync_container_detail(self) -> None:
         """Lazily fetch or refresh the focused container's detail-only fields
@@ -126,16 +126,7 @@ class ContainerActionHandler(_Base):
         focused = self._get_focused_container()
         if focused is None or focused.id != container_id:
             return
-        entry = self._resource_registry[TabID.CONTAINERS]
-        table = self.query_one(f"#{entry.table_id}", DataTable)
-        row = table.cursor_row
-        if row is None:
-            return
-        pane = self.query_one(f"#{DETAIL_PANE_ID}", DetailPane)
-        try:
-            entry.show_details(pane, row)
-        except IndexError:
-            pass
+        self._refresh_detail_card()
 
     def _run_on_focused_container(
         self,
@@ -145,7 +136,7 @@ class ContainerActionHandler(_Base):
     ) -> None:
         c = self._get_focused_container()
         if c is None:
-            self.notify(self._CONTAINER_TAB_HINT, severity="warning")
+            self.notify(CONTAINER_TAB_HINT, severity="warning")
             return
 
         if reason := guard(c):
@@ -286,7 +277,7 @@ class ContainerActionHandler(_Base):
         """
         c = self._get_focused_container()
         if c is None:
-            self.notify(self._CONTAINER_TAB_HINT, severity="warning")
+            self.notify(CONTAINER_TAB_HINT, severity="warning")
             return
         verb = pause_verb(c)
         if verb == "unpause":
@@ -316,7 +307,7 @@ class ContainerActionHandler(_Base):
         `docker` CLI on PATH. Notifies and returns `None` on any failure."""
         c = self._get_focused_container()
         if c is None:
-            self.notify(self._CONTAINER_TAB_HINT, severity="warning")
+            self.notify(CONTAINER_TAB_HINT, severity="warning")
             return None
         if not c.running:
             self.notify(f"{escape(c.name)} is not running", severity="warning")
@@ -406,10 +397,16 @@ class ContainerActionHandler(_Base):
 
     @staticmethod
     def _container_has_shell(container_id: str, shell: str) -> bool:
-        probe = subprocess.run(
-            ["docker", "exec", container_id, "which", shell],
-            capture_output=True,
-        )
+        try:
+            probe = subprocess.run(
+                ["docker", "exec", container_id, "which", shell],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=_SHELL_PROBE_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            logger.warning("Shell probe for %s timed out in %s", shell, container_id)
+            return False
         return probe.returncode == 0
 
     @work
@@ -421,7 +418,7 @@ class ContainerActionHandler(_Base):
         """
         c = self._get_focused_container()
         if c is None:
-            self.notify(self._CONTAINER_TAB_HINT, severity="warning")
+            self.notify(CONTAINER_TAB_HINT, severity="warning")
             return
 
         values = await self.push_screen_wait(
@@ -543,7 +540,7 @@ class ContainerActionHandler(_Base):
         if self.query_one(TabbedContent).active != TabID.CONTAINERS or not isinstance(
             self._get_focused_resource(TabID.CONTAINERS), (Container, ComposeProject)
         ):
-            self.notify(self._CONTAINER_TAB_HINT, severity="warning")
+            self.notify(CONTAINER_TAB_HINT, severity="warning")
             return
         self._view.toggle_logs_full()
         self._sync_log_layout()
@@ -591,63 +588,46 @@ class ContainerActionHandler(_Base):
             lambda _key, opts: self.docker.stream_project_logs(specs, opts),
         )
 
-    def action_follow_logs(self) -> None:
+    def _visible_log_pane(self) -> LogPane | None:
+        """The log pane, or None while it's hidden (log keys do nothing then)."""
         log_pane = self.query_one(f"#{LOG_PANE_ID}", LogPane)
-        if not log_pane.display:
-            return
-        log_pane.toggle_follow()
+        return log_pane if log_pane.display else None
+
+    def action_follow_logs(self) -> None:
+        if log_pane := self._visible_log_pane():
+            log_pane.toggle_follow()
 
     def action_clear_logs(self) -> None:
-        log_pane = self.query_one(f"#{LOG_PANE_ID}", LogPane)
-        if not log_pane.display:
-            return
-        log_pane.clear_log()
-
-    def action_toggle_log_search(self) -> None:
-        log_pane = self.query_one(f"#{LOG_PANE_ID}", LogPane)
-        if not log_pane.display:
-            return
-        log_pane.toggle_search()
+        if log_pane := self._visible_log_pane():
+            log_pane.clear_log()
 
     def action_toggle_timestamps(self) -> None:
-        log_pane = self.query_one(f"#{LOG_PANE_ID}", LogPane)
-        if not log_pane.display:
-            return
-        log_pane.toggle_timestamps()
+        if log_pane := self._visible_log_pane():
+            log_pane.toggle_timestamps()
 
     def action_toggle_log_wrap(self) -> None:
-        log_pane = self.query_one(f"#{LOG_PANE_ID}", LogPane)
-        if not log_pane.display:
-            return
-        log_pane.toggle_wrap()
+        if log_pane := self._visible_log_pane():
+            log_pane.toggle_wrap()
 
     def action_next_match(self) -> None:
-        log_pane = self.query_one(f"#{LOG_PANE_ID}", LogPane)
-        if not log_pane.display:
-            return
-        log_pane.jump(1)
+        if log_pane := self._visible_log_pane():
+            log_pane.jump(1)
 
     def action_prev_match(self) -> None:
-        log_pane = self.query_one(f"#{LOG_PANE_ID}", LogPane)
-        if not log_pane.display:
-            return
-        log_pane.jump(-1)
+        if log_pane := self._visible_log_pane():
+            log_pane.jump(-1)
 
     def action_log_top(self) -> None:
-        log_pane = self.query_one(f"#{LOG_PANE_ID}", LogPane)
-        if not log_pane.display:
-            return
-        log_pane.jump_home()
+        if log_pane := self._visible_log_pane():
+            log_pane.jump_home()
 
     def action_log_bottom(self) -> None:
-        log_pane = self.query_one(f"#{LOG_PANE_ID}", LogPane)
-        if not log_pane.display:
-            return
-        log_pane.jump_end()
+        if log_pane := self._visible_log_pane():
+            log_pane.jump_end()
 
     def action_export_logs(self) -> None:
-        log_pane = self.query_one(f"#{LOG_PANE_ID}", LogPane)
-        if not log_pane.display:
+        log_pane = self._visible_log_pane()
+        if log_pane is None:
             return
         try:
             path = write_log_export(log_pane.log_title, log_pane.export_text())
@@ -659,8 +639,8 @@ class ContainerActionHandler(_Base):
         self.notify(f"Logs exported to {path}")
 
     def action_log_options(self) -> None:
-        log_pane = self.query_one(f"#{LOG_PANE_ID}", LogPane)
-        if not log_pane.display:
+        log_pane = self._visible_log_pane()
+        if log_pane is None:
             return
 
         def _apply(options: LogOptions | None) -> None:
@@ -673,7 +653,7 @@ class ContainerActionHandler(_Base):
     async def action_open_port(self) -> None:
         c = self._get_focused_container()
         if c is None:
-            self.notify(self._CONTAINER_TAB_HINT, severity="warning")
+            self.notify(CONTAINER_TAB_HINT, severity="warning")
             return
         published = [p for p in c.ports if p.host_port]
         if not published:
@@ -712,13 +692,4 @@ class ContainerActionHandler(_Base):
         self._details.toggle_reveal_secrets()
         if self.query_one(TabbedContent).active != TabID.CONTAINERS:
             return
-        entry = self._resource_registry[TabID.CONTAINERS]
-        table = self.query_one(f"#{entry.table_id}", DataTable)
-        row = table.cursor_row
-        if row is None:
-            return
-        pane = self.query_one(f"#{DETAIL_PANE_ID}", DetailPane)
-        try:
-            entry.show_details(pane, row)
-        except IndexError:
-            pass
+        self._refresh_detail_card()

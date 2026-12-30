@@ -9,13 +9,14 @@ from textual import work
 from docksurf_py.core.models import CommandResult, ComposeProject, Container
 from docksurf_py.core.state.ops import rebuild_skip_reason
 from docksurf_py.core.types import TabID
-from docksurf_py.tui.actions.common import _PROJECT_HINT, _Base
+from docksurf_py.tui.actions.common import _PROJECT_HINT
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.widgets import BuildProgressScreen, ConfirmDialog
 
 logger = logging.getLogger(__name__)
 
 
-class ComposeActionHandler(_Base):
+class ComposeActionHandler(MixinBase):
     """Project-wide lifecycle actions for Docker Compose stacks.
 
     Wraps `DockerClient.compose_action` (a sanctioned `docker compose`
@@ -93,7 +94,7 @@ class ComposeActionHandler(_Base):
         if not isinstance(item, ComposeProject):
             return
         self._tables.toggle_collapse(item.name)
-        self._rerender_containers()
+        self._rerender_active_table()
 
     @work
     async def action_rebuild_service(self) -> None:

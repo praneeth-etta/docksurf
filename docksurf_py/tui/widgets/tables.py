@@ -1,15 +1,7 @@
-"""DataTable subclasses carrying per-tab key bindings.
-
-A widget's own `BINDINGS` apply only while it has focus, so declaring a tab's
-actions here (rather than only on `DockSurfApp.BINDINGS`) scopes `Stop`/
-`History`/`Size` etc. to the tab they apply to. The bottom bar's per-row hints
-(`core.render.chrome.key_hints`) mirror these. The matching App-level entries
-stay `show=False` and exist purely so the `?` help screen and command palette
-(both of which only read `App.BINDINGS`) still surface every action.
-"""
+"""DataTable subclasses, one per tab. Keys are bound on `DockSurfApp.BINDINGS`,
+which fire whatever has focus; each action checks its own tab."""
 
 from rich.style import Style
-from textual.binding import Binding
 from textual.widgets import DataTable
 
 
@@ -47,7 +39,7 @@ class ResourceTable(DataTable):
 
 
 class ContainerTable(ResourceTable):
-    """A Table specifically for Containers with context-aware bindings."""
+    """The Containers table."""
 
     def __init__(self, *args, **kwargs) -> None:
         # DataTable's default ("css") makes the cursor row's CSS foreground
@@ -57,62 +49,14 @@ class ContainerTable(ResourceTable):
         kwargs.setdefault("cursor_foreground_priority", "renderable")
         super().__init__(*args, **kwargs)
 
-    BINDINGS = [
-        Binding("s", "stop_container", "Stop"),
-        Binding("S", "start_container", "Start"),
-        Binding("x", "restart_container", "Restart"),
-        Binding("p", "pause_container", "Pause/Unpause"),
-        Binding("K", "kill_container", "Kill"),
-        Binding("e", "exec_container", "Exec"),
-        Binding("E", "exec_custom", "Exec (custom)", show=False),
-        Binding("C", "copy_files", "Copy files", show=False),
-        Binding("l", "view_logs", "Full-view logs"),
-        Binding("f", "follow_logs", "Follow"),
-        Binding("c", "clear_logs", "Clear", show=False),
-        # Log-viewer controls, active while the pane is open (the handlers
-        # no-op when it isn't). Mirrored here — like l/f/z above — so they fire
-        # while the container table keeps focus; bare action names resolve up to
-        # the app's handlers.
-        Binding("o", "log_options", "Log options", show=False),
-        Binding("T", "toggle_timestamps", "Timestamps", show=False),
-        Binding("W", "toggle_log_wrap", "Wrap", show=False),
-        Binding("n", "next_match", "Next match", show=False),
-        Binding("N", "prev_match", "Prev match", show=False),
-        Binding("g", "log_top", "Log top", show=False),
-        Binding("G", "log_bottom", "Log bottom", show=False),
-        Binding("X", "export_logs", "Export logs", show=False),
-        Binding("d", "delete", "Delete"),
-        Binding("ctrl+u", "compose_up", "Compose Up"),
-        Binding("ctrl+k", "compose_down", "Compose Down"),
-        Binding("B", "rebuild_service", "Rebuild", show=False),
-        Binding("t", "container_top", "Top"),
-        Binding("F", "cycle_chip", "Status filter", show=False),
-        Binding("space", "toggle_mark", "Mark / Collapse", show=False),
-    ]
-
 
 class ImageTable(ResourceTable):
-    """A Table specifically for Images with context-aware bindings."""
-
-    BINDINGS = [
-        Binding("h", "image_history", "History"),
-        Binding("y", "tag_image", "Tag"),
-        Binding("a", "mark_all_dangling", "Mark dangling"),
-    ]
+    """The Images table."""
 
 
 class VolumeTable(ResourceTable):
-    """A Table specifically for Volumes with context-aware bindings."""
-
-    BINDINGS = [
-        Binding("b", "volume_size", "Size"),
-    ]
+    """The Volumes table."""
 
 
 class NetworkTable(ResourceTable):
-    """A Table specifically for Networks with context-aware bindings."""
-
-    BINDINGS = [
-        Binding("v", "network_connect", "Connect"),
-        Binding("m", "network_disconnect", "Disconnect"),
-    ]
+    """The Networks table."""

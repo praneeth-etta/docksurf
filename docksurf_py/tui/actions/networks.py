@@ -7,11 +7,11 @@ from textual.widgets import TabbedContent
 from docksurf_py.core.models import Network
 from docksurf_py.core.render.topology import network_members
 from docksurf_py.core.types import TabID
-from docksurf_py.tui.actions.common import _Base
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.widgets import ContainerPickerScreen, PromptField, PromptScreen
 
 
-class NetworkActionHandler(_Base):
+class NetworkActionHandler(MixinBase):
     """Network-tab actions: create, and connect/disconnect a container."""
 
     _NETWORK_TAB_HINT = "Switch to the Networks tab and select a network"

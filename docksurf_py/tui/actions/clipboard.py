@@ -12,7 +12,7 @@ from textual.widgets import TabbedContent
 from docksurf_py.core.docker import format_ports
 from docksurf_py.core.models import ComposeProject, Container, Image, Network, Volume
 from docksurf_py.core.render.topology import _network_summary
-from docksurf_py.tui.actions.common import _Base
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.widgets import ContainerPickerScreen
 
 
@@ -47,7 +47,7 @@ def _yank_fields(item: Any, containers: list[Container]) -> list[tuple[str, str]
     return []
 
 
-class ClipboardHandler(_Base):
+class ClipboardHandler(MixinBase):
     """`Y`: copy the focused resource's details to the clipboard.
 
     One available field copies immediately; several open a picker.

@@ -10,12 +10,12 @@ from textual.widgets import DataTable, TabbedContent
 from docksurf_py.core.state.ops import BulkJob, BulkResult, run_bulk
 from docksurf_py.core.state.tables import RowGroup, row_key
 from docksurf_py.core.types import TabID
-from docksurf_py.tui.actions.common import _Base
+from docksurf_py.tui.base import MixinBase
 
 logger = logging.getLogger(__name__)
 
 
-class SelectionHandler(_Base):
+class SelectionHandler(MixinBase):
     """Multi-select marking and the shared bulk-execution machinery.
 
     Marks live in core (`TablesState.marked`, keyed by `row_key` tuples) so

@@ -16,6 +16,7 @@ from rich.text import Text
 
 from docksurf_py.core.docker import format_ports
 from docksurf_py.core.models import Container, Network
+from docksurf_py.core.render.markup import truncate
 from docksurf_py.core.render.palette import Palette
 
 
@@ -102,12 +103,6 @@ def _network_summary(network: Network, containers: list[Container]) -> str:
 _MIN_NAME = 6  # shortest a member name is squeezed to before going single-column
 
 
-def _elide(text: str, width: int) -> str:
-    if len(text) <= width:
-        return text
-    return text[: max(width - 1, 0)] + "…"
-
-
 def plain_ip(ip: str) -> str:
     """`172.18.0.2/16` -> `172.18.0.2`; `—` when the container has no address."""
     return ip.split("/")[0] if ip else "—"
@@ -145,7 +140,7 @@ def _hub_box(
     stem = (inner + 3) // 2
     rows = [Text(f"╭{'─' * (inner + 2)}╮", style=edge)]
     for text, role in lines:
-        shown = _elide(text, inner)
+        shown = truncate(text, inner)
         colour = p.strong if role == "strong" else p.muted
         row = Text("│ ", style=edge)
         row.append(
@@ -183,7 +178,7 @@ def _single_column(
         row.append_text(_dot(m, p))
         row.append(" ")
         room = max(width - row.cell_len, 1)
-        row.append_text(_member_cell(m, _elide(m.name, room), p))
+        row.append_text(_member_cell(m, truncate(m.name, room), p))
         out.append(row)
     for row in out:
         row.truncate(width, overflow="ellipsis")
@@ -201,7 +196,7 @@ def bus_topology(
     if not ordered:
         hub, _ = _hub_box(network, 0, p, width)
         hub[-1] = Text(hub[-1].plain.replace("┬", "─"), style=p.faint)
-        hub.append(Text(_elide("no containers attached", width), style=p.muted))
+        hub.append(Text(truncate("no containers attached", width), style=p.muted))
         return Text("\n").join(hub)
     longest = max(len(m.name) for m in ordered)
     for cap in range(longest, min(_MIN_NAME, longest) - 1, -1):
@@ -239,7 +234,7 @@ def _paired(
         row = Text(" " * shift)
         row.append_text(_dot(a, p))
         row.append(" ")
-        row.append_text(_member_cell(a, _elide(a.name, cap).ljust(name_l), p))
+        row.append_text(_member_cell(a, truncate(a.name, cap).ljust(name_l), p))
         row.append("  " + plain_ip(a.ipv4).rjust(ip_l) + " ──", style=p.faint)
         row.stylize(p.foreground, row.cell_len - 3 - ip_l, row.cell_len - 3)
         if b is None:
@@ -251,7 +246,7 @@ def _paired(
             row.append("  ")
             row.append_text(_dot(b, p))
             row.append(" ")
-            row.append_text(_member_cell(b, _elide(b.name, cap), p))
+            row.append_text(_member_cell(b, truncate(b.name, cap), p))
         out.append(row)
         if i < len(left) - 1:
             out.append(spacer)

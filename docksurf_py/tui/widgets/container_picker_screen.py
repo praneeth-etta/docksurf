@@ -14,9 +14,9 @@ from docksurf_py.tui.ids import BTN_PICKER_CANCEL_ID, PICKER_LIST_ID
 class ContainerPickerScreen(ModalScreen):
     """Pick one container from a list — dismisses with its id or `None`.
 
-    Used for connecting/disconnecting a container to/from a network. The caller
-    passes `(container_id, display_label)` pairs (already filtered to the valid
-    set for the operation) and builds them into an `OptionList`.
+    Also the generic list picker (ports, contexts, clipboard, jump-to-container).
+    The caller passes `(id, display_label)` pairs, already filtered to the valid
+    ones.
     """
 
     def __init__(self, title: str, options: list[tuple[str, str]]) -> None:

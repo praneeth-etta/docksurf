@@ -87,18 +87,6 @@ def split_repository(repo: str) -> RepoParts:
     return RepoParts(registry, "/".join([*namespace, *segments]), name)
 
 
-def _middle(text: str, width: int) -> str:
-    """`text` cut to `width` cells with a middle `…`, keeping both ends."""
-    if len(text) <= width:
-        return text
-    if width <= 1:
-        return "…"[:width]
-    keep = width - 1
-    head = (keep + 1) // 2
-    tail = keep - head
-    return text[:head] + "…" + (text[len(text) - tail :] if tail else "")
-
-
 def repository_cell(repo: str, p: Palette, max_width: int) -> SafeMarkup:
     """The REPOSITORY cell: `ecr  acct › name`, `org/name` or a muted
     `<none>`, at most `max_width` cells wide.
@@ -109,7 +97,7 @@ def repository_cell(repo: str, p: Palette, max_width: int) -> SafeMarkup:
     """
     parts = split_repository(repo)
     if parts.name == _NONE:
-        return fg(p, "muted", _middle(_NONE, max_width))
+        return fg(p, "muted", truncate(_NONE, max_width, middle=True))
 
     pill_width = len(parts.registry) + 2 if parts.registry else 0
     # Cells around the namespace: `<pill> ` before it, ` › ` or `/` after it.
@@ -124,10 +112,10 @@ def repository_cell(repo: str, p: Palette, max_width: int) -> SafeMarkup:
     if lead + len(sep) * bool(namespace) + len(namespace) + len(name) > max_width:
         if namespace:
             room = max_width - fixed() - len(name)
-            namespace = _middle(namespace, max(room, 1))
+            namespace = truncate(namespace, max(room, 1), middle=True)
         if fixed() + len(namespace) + len(name) > max_width:
             # Not even `…` fits next to the name: keep just the name.
-            return fg(p, "strong", _middle(name, max_width))
+            return fg(p, "strong", truncate(name, max_width, middle=True))
 
     out = ""
     if parts.registry:
@@ -251,10 +239,13 @@ def marked_reclaim(
     only among the marked ones are freed too, so the sum is a floor.
     """
     marked_rows = {(i.id, i.repository, i.tag) for i in marked}
+    rows_by_id: dict[str, list[Image]] = {}
+    for image in images:
+        rows_by_id.setdefault(image.id, []).append(image)
     total = 0
     counted = 0
     for image_id in {i.id for i in marked}:
-        rows = [i for i in images if i.id == image_id]
+        rows = rows_by_id.get(image_id, [])
         if not rows:
             rows = [i for i in marked if i.id == image_id]
         if any((r.id, r.repository, r.tag) not in marked_rows for r in rows):

@@ -3,10 +3,9 @@
 All components here are intentionally "dumb":
   - They handle user input and screen updates.
   - No subprocess calls; all Docker I/O lives in docker/.
-  - All string IDs come from constants.py.
+  - All string IDs come from tui/ids.py.
 
-Facade package: re-exports everything the single-file `widgets.py` used to
-expose, so callers keep using `from docksurf_py.tui.widgets import X` unchanged.
+Facade package: import widgets with `from docksurf_py.tui.widgets import X`.
 """
 
 from docksurf_py.tui.widgets.bottom_bar import BottomBar

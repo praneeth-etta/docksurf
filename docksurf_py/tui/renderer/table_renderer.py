@@ -34,13 +34,13 @@ from docksurf_py.core.types import (
     SafeMarkup,
     TabID,
 )
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.ids import (
     EMPTY_STATE_HINTS,
     EMPTY_STATE_IDS,
     MARK_GLYPH,
     SEARCH_BAR_ID,
 )
-from docksurf_py.tui.renderer.common import _Base
 from docksurf_py.tui.widgets.tables import ResourceTable
 
 if TYPE_CHECKING:
@@ -52,7 +52,7 @@ def _safe_row(table: DataTable, *values) -> None:
     table.add_row(*(v if isinstance(v, SafeMarkup) else escape(str(v)) for v in values))
 
 
-class TableRenderer(_Base):
+class TableRenderer(MixinBase):
     """Knows how to initialise columns and populate rows for every resource table.
 
     Column layout lives on each tab's `ResourceEntry` in `self._resource_registry`
@@ -127,7 +127,7 @@ class TableRenderer(_Base):
     def _on_header_selected(self, event: DataTable.HeaderSelected) -> None:
         """Handle a header click and toggle that column's sort.
 
-        Not `@on`-decorated here: this class is a plain mixin (`_Base` is
+        Not `@on`-decorated here: this class is a plain mixin (`MixinBase` is
         `object` at runtime — see the module docstring), so Textual's
         `_MessagePumpMeta` never processes it and any `@on` decorator on a
         mixin method is silently inert. The real dispatch entry point is
@@ -195,13 +195,6 @@ class TableRenderer(_Base):
         self._apply_filter(search_bar.value)
         self._repaint_chrome()
         self._restore_selection(active, focus_key)
-
-    def _rerender_containers(self) -> None:
-        """Re-run the container populate honouring any active search filter.
-
-        Used after a group is collapsed/expanded.
-        """
-        self._rerender_active_table()
 
     def _populate_image_table(self, table: DataTable, rows: list[Image]) -> None:
         for i in rows:

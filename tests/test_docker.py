@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import requests.exceptions
 from docker.errors import APIError, DockerException, NotFound
 
 from docksurf_py.core.connection import ConnectionState, ConnectionStatus
@@ -22,8 +23,7 @@ def _fake_sdk() -> MagicMock:
     sdk = MagicMock()
     # get_containers()/get_images() (docker/fetcher.py) call the low-level API
     # directly (raw list summary, no per-container inspect) rather than the
-    # high-level containers.list()/images.list() wrappers — see
-    # PATCH_WORK.md P-1/P-2.
+    # high-level containers.list()/images.list() wrappers.
     sdk.api.containers.return_value = []
     sdk.api.images.return_value = []
     sdk.volumes.list.return_value = []
@@ -115,7 +115,7 @@ class MarkDisconnectedTests(unittest.TestCase):
         self.assertFalse(client.is_connected)
         self.assertIsNone(client._sdk)
         self.assertIsNone(client._fetcher)
-        # PATCH_WORK.md P-3: the discarded fetcher's pool must be shut down,
+        # The discarded fetcher's pool must be shut down,
         # not just dropped, or its idle worker threads linger until process exit.
         self.assertTrue(old_fetcher._pool._shutdown)
 
@@ -276,7 +276,7 @@ class SwitchContextTests(unittest.TestCase):
             result = client.switch_context("remote")
 
         self.assertTrue(result.ok)
-        # PATCH_WORK.md P-3: the pool belonging to the fetcher we just
+        # The pool belonging to the fetcher we just
         # replaced must be shut down, not orphaned.
         self.assertTrue(old_fetcher._pool._shutdown)
         self.assertIsNot(client._fetcher, old_fetcher)
@@ -317,7 +317,7 @@ class SwitchContextTests(unittest.TestCase):
         # The working connection from before the failed switch is untouched.
         self.assertTrue(client.is_connected)
         self.assertIs(client._sdk, fake_sdk)
-        # PATCH_WORK.md P-3: a failed switch must not close the still-in-use
+        # A failed switch must not close the still-in-use
         # fetcher's pool — closing before confirming the new client works
         # would leave the working connection with a dead pool.
         self.assertFalse(client._fetcher._pool._shutdown)
@@ -484,7 +484,7 @@ class SdkClientPoolSizeTests(unittest.TestCase):
     """Every SDK client builder sets `max_pool_size` above docker-py's
     default of 10, so the snapshot fetch's concurrent fan-out (plus any
     concurrent streams/lazy detail fetches) rides pooled connections instead
-    of churning sockets past the pool limit (PATCH_WORK.md P-4)."""
+    of churning sockets past the pool limit."""
 
     def test_default_socket_path_passes_pool_size_to_from_env(self) -> None:
         from docksurf_py.core.docker import context
@@ -737,7 +737,7 @@ class ContainerTopTests(unittest.TestCase):
 
 class ContainerDetailTests(unittest.TestCase):
     """`container_detail` is the lazy per-selection fetch for fields
-    `get_containers()` no longer inspects eagerly (PATCH_WORK.md P-1)."""
+    `get_containers()` no longer inspects eagerly."""
 
     def _client(self) -> DockerClient:
         client = DockerClient()
@@ -978,13 +978,13 @@ class VolumeWriteTests(unittest.TestCase):
         sizes = client.volume_sizes()
         self.assertEqual(sizes, {"a": 100, "b": 0, "c": 0})
 
-    def test_volume_sizes_not_connected_returns_empty(self) -> None:
+    def test_volume_sizes_not_connected_returns_none(self) -> None:
         client = DockerClient()
-        self.assertEqual(client.volume_sizes(), {})
+        self.assertIsNone(client.volume_sizes())
 
 
 class SystemDfTests(unittest.TestCase):
-    """Regression (BF-2): `system_df` must not raise into its `@work` caller
+    """Regression: `system_df` must not raise into its `@work` caller
     when the daemon dies mid-call — mirrors `volume_sizes`'s try/except shape."""
 
     def _client(self) -> DockerClient:
@@ -1155,6 +1155,129 @@ class PullStreamTests(unittest.TestCase):
         from docksurf_py.core.docker import PullStream
 
         self.assertEqual(list(PullStream("alpine", "latest", None)), [])
+
+
+class SlowCallTests(unittest.TestCase):
+    """A read timeout means a slow daemon, not a lost one."""
+
+    def _client(self) -> DockerClient:
+        client = DockerClient()
+        client._sdk = MagicMock()
+        client.connection = ConnectionState(
+            status=ConnectionStatus.CONNECTED,
+            message="Connected",
+            hint="",
+            context="default",
+            host="unix:///var/run/docker.sock",
+        )
+        return client
+
+    def test_system_df_read_timeout_stays_connected(self) -> None:
+        client = self._client()
+        client._sdk.df.side_effect = requests.exceptions.ReadTimeout("timed out")
+        self.assertEqual(client.system_df().entries, [])
+        self.assertTrue(client.is_connected)
+
+    def test_write_read_timeout_stays_connected(self) -> None:
+        client = self._client()
+        client._sdk.containers.get.return_value.stop.side_effect = (
+            requests.exceptions.ReadTimeout("timed out")
+        )
+        result = client.stop_container("abc")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.kind, CommandErrorKind.UNKNOWN)
+        self.assertIn("did not answer in time", result.message)
+        self.assertTrue(client.is_connected)
+
+    def test_write_connection_error_still_disconnects(self) -> None:
+        client = self._client()
+        client._sdk.containers.get.side_effect = requests.exceptions.ConnectionError(
+            "connection refused"
+        )
+        result = client.stop_container("abc")
+        self.assertEqual(result.kind, CommandErrorKind.DAEMON_UNREACHABLE)
+        self.assertFalse(client.is_connected)
+
+
+class UnknownVolumeSizeTests(unittest.TestCase):
+    def _client(self) -> DockerClient:
+        client = DockerClient()
+        client._sdk = MagicMock()
+        return client
+
+    def test_unavailable_size_is_left_out(self) -> None:
+        client = self._client()
+        client._sdk.df.return_value = {
+            "Volumes": [
+                {"Name": "a", "UsageData": {"Size": 100}},
+                {"Name": "nfs", "UsageData": {"Size": -1}},
+            ]
+        }
+        self.assertEqual(client.volume_sizes(), {"a": 100})
+
+    def test_failed_fetch_is_not_an_empty_result(self) -> None:
+        client = self._client()
+        client._sdk.df.side_effect = DockerException("boom")
+        self.assertIsNone(client.volume_sizes())
+
+    def test_unavailable_size_does_not_reduce_df_totals(self) -> None:
+        client = self._client()
+        client._sdk.df.return_value = {
+            "Volumes": [
+                {"Name": "a", "UsageData": {"Size": 100, "RefCount": 0}},
+                {"Name": "nfs", "UsageData": {"Size": -1, "RefCount": 0}},
+            ]
+        }
+        df = client.system_df()
+        self.assertEqual((df.total_size, df.total_reclaimable), (100, 100))
+
+
+class ReconnectLoggingTests(unittest.TestCase):
+    """A daemon that stays down must not log a traceback on every retry."""
+
+    def _attempts(self, *errors: Exception) -> list:
+        with (
+            patch(
+                "docksurf_py.core.docker.context.docker.from_env",
+                side_effect=list(errors),
+            ),
+            self.assertLogs("docksurf_py.core.docker.client", "DEBUG") as logs,
+        ):
+            client = DockerClient()
+            for _ in errors:
+                client.ensure_connected()
+        return [r for r in logs.records if r.exc_info]
+
+    def test_repeated_failure_logs_one_traceback(self) -> None:
+        # urllib3 puts an object address in the message, new on every attempt.
+        errors = [
+            DockerException(f"<HTTPConnection object at 0x7f{i}ab>: refused")
+            for i in range(3)
+        ]
+        self.assertEqual(len(self._attempts(*errors)), 1)
+
+    def test_a_different_failure_is_logged_again(self) -> None:
+        records = self._attempts(
+            DockerException("connection refused"),
+            DockerException("permission denied"),
+        )
+        self.assertEqual(len(records), 2)
+
+    def test_failure_after_a_successful_connect_is_logged_again(self) -> None:
+        down = DockerException("connection refused")
+        with (
+            patch(
+                "docksurf_py.core.docker.context.docker.from_env",
+                side_effect=[down, _fake_sdk(), down],
+            ),
+            self.assertLogs("docksurf_py.core.docker.client", "DEBUG") as logs,
+        ):
+            client = DockerClient()
+            client.ensure_connected()
+            client.ensure_connected()
+            client.mark_disconnected(down)
+            client.ensure_connected()
+        self.assertEqual(len([r for r in logs.records if r.exc_info]), 2)
 
 
 if __name__ == "__main__":

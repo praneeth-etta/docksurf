@@ -330,7 +330,7 @@ requires-dist = [
     { name = "docker", specifier = ">=7.1.0" },
     { name = "platformdirs", specifier = ">=4.0.0" },
     { name = "rich", specifier = ">=13.0.0" },
-    { name = "textual", specifier = ">=0.80.0" },
+    { name = "textual", specifier = ">=8.2.6" },
 ]
 
 [package.metadata.requires-dev]

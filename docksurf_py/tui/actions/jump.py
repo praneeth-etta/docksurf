@@ -14,7 +14,8 @@ from docksurf_py.core.models import Container
 from docksurf_py.core.state.navigation import related_containers
 from docksurf_py.core.state.tables import row_key
 from docksurf_py.core.types import TabID
-from docksurf_py.tui.actions.common import _Base, _display_name
+from docksurf_py.tui.actions.common import _display_name
+from docksurf_py.tui.base import MixinBase
 from docksurf_py.tui.ids import SEARCH_BAR_ID
 from docksurf_py.tui.widgets import ContainerPickerScreen
 
@@ -28,7 +29,7 @@ def _picker_label(c: Container) -> str:
     return f"{c.name}   {where + ' · ' if where else ''}{c.state}"
 
 
-class JumpHandler(_Base):
+class JumpHandler(MixinBase):
     """`enter` → select the related container on the Containers tab."""
 
     def action_jump_related(self) -> None:

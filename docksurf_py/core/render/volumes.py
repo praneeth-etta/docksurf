@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from rich.markup import escape
 
 from docksurf_py.core.docker.format import format_size
-from docksurf_py.core.models import Volume
+from docksurf_py.core.models import COMPOSE_PROJECT_LABEL, Volume
 from docksurf_py.core.render.groups import group_name_cell
 from docksurf_py.core.render.markup import truncate
 from docksurf_py.core.render.palette import Palette, fg, key_chip
@@ -21,7 +21,6 @@ if TYPE_CHECKING:
 ORPHANED_KEY = "orphaned"
 
 ANONYMOUS_LABEL = "com.docker.volume.anonymous"
-COMPOSE_PROJECT_LABEL = "com.docker.compose.project"
 
 # Anonymous volume names are long hashes; the cell keeps both ends of one.
 ANON_HEAD = 8
@@ -53,11 +52,7 @@ def volume_name_cell(v: Volume, p: Palette, width: int) -> SafeMarkup:
     if not is_anonymous(v):
         name = v.name
         if len(name) > width:
-            keep = max(width - 1, 0)
-            head = (keep + 1) // 2
-            tail = keep - head
-            name = name[:head] + "…" + (name[len(name) - tail :] if tail else "")
-            name = name[:width]
+            name = truncate(name, width, middle=True)
         return SafeMarkup(f"[bold {p.strong}]{escape(name)}[/]")
 
     glyph = fg(p, "secondary", ANON_GLYPH + " ")
